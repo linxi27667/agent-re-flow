@@ -6,10 +6,10 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml)
 [![Base Engine: REA v7.1.0](https://img.shields.io/badge/Base%20Engine-morluto%2Frea%20v7.1.0-f59e0b.svg)](https://github.com/morluto/rea)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime%20Deps-Zero%20(Stdlib)-10b981.svg)](pyproject.toml)
-[![MCP Tools: 18](https://img.shields.io/badge/MCP-18%20Curated%20Tools%20(7.01KB)-6366f1.svg)](#mcp-server-18-curated-low-token-tools)
+[![MCP Tools: 21](https://img.shields.io/badge/MCP-21%20Curated%20Tools%20(8.05KB)-6366f1.svg)](#mcp-server-21-curated-low-token-tools)
 
 > **Built on REA, hardened for real-world embedded, native, protocol, web/Electron, and defensive workflows.**  
-> `agent-re-flow` wraps **`morluto/rea`**'s 20 tool families & 214+ deep-analysis commands behind a **7.01 KB progressive-disclosure MCP shell (~267× smaller than raw REA's 1.83 MB schema)**, adds **zero-dependency offline deterministic engines** (PE/ELF/Mach-O/APK/ASAR, ARM Cortex-M & ESP-IDF firmware, serial/USB/Modbus protocol & CRC inference, blue-team anti-RE exposure auditing), and enforces an **evidence-first claim & differential rebuild verification loop**.
+> `agent-re-flow` wraps **`morluto/rea`**'s 20 tool families & 214+ deep-analysis commands behind an **8.05 KB progressive-disclosure MCP shell (~233× smaller than raw REA's 1.83 MB schema)**, adds **zero-dependency offline deterministic engines** (PE/ELF/Mach-O/APK/ASAR, PE32/PE32+ string xrefs & Win32 `.rsrc` menus/dialogs, container entropy/alignment fingerprinting, ARM Cortex-M & ESP-IDF firmware, serial/USB/Modbus protocol & CRC inference, blue-team anti-RE exposure auditing), and enforces an **evidence-first claim & differential rebuild verification loop**. See [docs/DESKTOP_AND_CONTAINER_RE_PLAYBOOK.md](docs/DESKTOP_AND_CONTAINER_RE_PLAYBOOK.md).
 
 ---
 
@@ -18,7 +18,7 @@
 ```mermaid
 flowchart TB
     AGENT["AI Coding Agent<br/>(Claude Code / Cursor / Codex / Antigravity)"]
-    MCP["agent-re-flow CLI & Stdio MCP<br/>18 Curated Tools (&lt;10 KB Schema)"]
+    MCP["agent-re-flow CLI & Stdio MCP<br/>21 Curated Tools (8.05 KB Schema)"]
 
     subgraph BUILTIN["Zero-Dependency Deterministic Core (Always Ready Offline)"]
         TRI["Binary & Container Triage<br/>PE32+ · ELF · Mach-O · APK · ASAR · PCAP"]
@@ -105,7 +105,7 @@ uv run agent-re report path/to/target.bin --out-dir ./re_report
 
 ---
 
-## MCP Server (18 Curated Low-Token Tools)
+## MCP Server (21 Curated Low-Token Tools)
 
 Start via stdio JSON-RPC 2.0:
 
@@ -121,7 +121,8 @@ uv run agent-re mcp --schema-stats
 
 | Category | MCP Tools |
 | :--- | :--- |
-| **Readiness & Triage** | `doctor`, `triage_artifact`, `extract_strings`, `list_symbols`, `disassemble_binary` |
+| **Readiness & Triage** | `doctor`, `triage_artifact`, `inspect_container`, `extract_strings`, `list_symbols`, `disassemble_binary` |
+| **Desktop PE Xrefs & Resources** | `pe_string_xrefs`, `extract_pe_resources` |
 | **Firmware & Protocol** | `analyze_firmware`, `infer_protocol` |
 | **Web & Electron** | `analyze_web_electron`, `extract_asar` |
 | **REA Base Bridge** | `rea_status`, `rea_search_tools`, `rea_run` |

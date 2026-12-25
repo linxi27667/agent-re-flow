@@ -1,6 +1,6 @@
-"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 18 curated low-token RE tools.
+"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 21 curated low-token RE tools.
 
-Designed as a thin, progressive-disclosure shell (~10 KB schema vs raw REA's ~1.83 MB)
+Designed as a thin, progressive-disclosure shell (~11 KB schema vs raw REA's ~1.83 MB)
 on top of morluto/rea + zero-dependency deterministic engines.
 """
 
@@ -17,6 +17,11 @@ from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
 from agent_re_flow.ledger import EvidenceLedger, verify_claim, verify_rebuild_vectors
+from agent_re_flow.pe_desktop import (
+    extract_pe_resources,
+    find_pe_string_xrefs,
+    inspect_container_blob,
+)
 from agent_re_flow.protocol import infer_protocol
 from agent_re_flow.rea_bridge import rea_status, run_rea_command, search_rea_tools
 from agent_re_flow.report import generate_investigation_report
@@ -252,6 +257,44 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["target", "out_dir"],
         },
     },
+    {
+        "name": "pe_string_xrefs",
+        "description": "Find ASCII/UTF-16LE string VAs in PE32/PE32+ binaries and locate x86 PUSH/MOV or x64 RIP-relative LEA code xrefs + nearby CALLs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "needle": {"type": "string"},
+                "encoding": {"type": "string", "default": "ascii"},
+                "max_hits": {"type": "integer", "default": 30},
+            },
+            "required": ["target", "needle"],
+        },
+    },
+    {
+        "name": "extract_pe_resources",
+        "description": "Parse Win32 .rsrc RT_MENU (WM_COMMAND IDs), RT_DIALOG controls, and RT_STRING entries with zero external dependencies.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "max_items": {"type": "integer", "default": 200},
+            },
+            "required": ["target"],
+        },
+    },
+    {
+        "name": "inspect_container",
+        "description": "Fingerprint unknown project/binary containers: magic bytes, Shannon entropy, block-size alignment, text encoding hints.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "block_size": {"type": "integer", "default": 16},
+            },
+            "required": ["target"],
+        },
+    },
 ]
 
 
@@ -372,6 +415,20 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "generate_report":
         return generate_investigation_report(args["target"], args["out_dir"])
+
+    if name == "pe_string_xrefs":
+        return find_pe_string_xrefs(
+            args["target"],
+            args["needle"],
+            encoding=str(args.get("encoding", "ascii")),
+            max_hits=int(args.get("max_hits", 30)),
+        )
+
+    if name == "extract_pe_resources":
+        return extract_pe_resources(args["target"], max_items=int(args.get("max_items", 200)))
+
+    if name == "inspect_container":
+        return inspect_container_blob(args["target"], block_size=int(args.get("block_size", 16)))
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

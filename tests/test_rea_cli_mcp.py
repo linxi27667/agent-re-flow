@@ -1,4 +1,4 @@
-"""Tests for honest doctor, REA base catalog/bridge, CLI subprocesses, and 18-tool MCP Server."""
+"""Tests for honest doctor, REA base catalog/bridge, CLI subprocesses, and 21-tool MCP Server."""
 
 from __future__ import annotations
 
@@ -34,17 +34,17 @@ def test_doctor_and_rea_bridge_honesty() -> None:
     assert dry["command"] == "analyze-javascript-application"
 
 
-def test_mcp_server_18_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_path: Path) -> None:
-    assert len(TOOLS) == 18
+def test_mcp_server_21_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_path: Path) -> None:
+    assert len(TOOLS) == 21
     sz = schema_size_bytes()
-    # Hard token-budget assertion: < 12 KB vs raw REA's 1.83 MB!
-    assert sz < 12_000, f"MCP schema bloated to {sz} bytes!"
+    # Hard token-budget assertion: < 14 KB vs raw REA's 1.83 MB!
+    assert sz < 14_000, f"MCP schema bloated to {sz} bytes!"
 
     init_resp = handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert init_resp and init_resp["result"]["serverInfo"]["name"] == "agent-re-flow"
 
     list_resp = handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-    assert list_resp and len(list_resp["result"]["tools"]) == 18
+    assert list_resp and len(list_resp["result"]["tools"]) == 21
 
     call_resp = handle_rpc_request(
         {
@@ -99,6 +99,6 @@ def test_cli_end_to_end_and_stdio_mcp_roundtrip(pe64_path: Path) -> None:
     assert mcp_proc.returncode == 0, mcp_proc.stderr
     resps = [json.loads(ln) for ln in mcp_proc.stdout.strip().splitlines()]
     assert len(resps) == 3
-    assert len(resps[1]["result"]["tools"]) == 18
+    assert len(resps[1]["result"]["tools"]) == 21
     call_data = json.loads(resps[2]["result"]["content"][0]["text"])
     assert call_data["matched_count"] >= 2

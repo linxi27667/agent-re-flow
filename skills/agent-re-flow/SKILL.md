@@ -13,6 +13,7 @@ Run `agent-re triage <target> --workspace .` to record SHA-256, container kind, 
 
 ## Stage 2 — Domain Deep Dive
 - **Native PE/ELF**: `agent-re strings <target>` + `agent-re symbols <target>` + `agent-re disasm <target> --symbol <fn>`
+- **Desktop PE Xrefs, `.rsrc` & Containers**: `agent-re pe-xref <exe> "<magic>"` + `agent-re pe-rsrc <dll>` (`RT_MENU`/`RT_DIALOG`/`RT_STRING` command IDs for `WM_COMMAND`) + `agent-re container <blob>` (magic/entropy/block alignment). See `docs/DESKTOP_AND_CONTAINER_RE_PLAYBOOK.md`.
 - **MCU / IoT Firmware (`.bin`/`.hex`/`.uf2`)**: `agent-re firmware <target> --export-mcu-hints hints.json` (decodes Cortex-M vector tables, ESP-IDF images/partitions, binwalk signatures, entropy profile, MMIO hints)
 - **Web / Electron (`.asar`/`.js`)**: `agent-re web <target> --extract-dir <out>`
 - **Wire / Serial / USB / Industrial Frames**: `agent-re protocol <capture> --scaffold-out dissector.py`

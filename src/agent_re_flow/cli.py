@@ -15,6 +15,11 @@ from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
 from agent_re_flow.ledger import EvidenceLedger, verify_claim, verify_rebuild_vectors
 from agent_re_flow.mcp_server import schema_size_bytes, serve_stdio
+from agent_re_flow.pe_desktop import (
+    extract_pe_resources,
+    find_pe_string_xrefs,
+    inspect_container_blob,
+)
 from agent_re_flow.protocol import infer_protocol
 from agent_re_flow.rea_bridge import rea_status, run_rea_command, search_rea_tools
 from agent_re_flow.report import generate_investigation_report
@@ -93,6 +98,23 @@ def build_parser() -> argparse.ArgumentParser:
     exp = sub.add_parser("exposure", help="Blue-team anti-RE exposure audit (0-100 score & A-F grade).")
     exp.add_argument("target")
 
+    # pe-xref
+    px = sub.add_parser("pe-xref", help="Zero-dep PE32/PE32+ string VA & code xref scanner.")
+    px.add_argument("target")
+    px.add_argument("needle")
+    px.add_argument("--encoding", default="ascii", choices=["ascii", "utf-16le"])
+    px.add_argument("--max", type=int, default=30)
+
+    # pe-rsrc
+    prsrc = sub.add_parser("pe-rsrc", help="Zero-dep Win32 .rsrc parser (RT_MENU, RT_DIALOG, RT_STRING).")
+    prsrc.add_argument("target")
+    prsrc.add_argument("--max", type=int, default=200)
+
+    # container
+    cnt = sub.add_parser("container", help="Fingerprint unknown container blob (magic, entropy, alignment).")
+    cnt.add_argument("target")
+    cnt.add_argument("--block-size", type=int, default=16)
+
     # rea
     rea_p = sub.add_parser("rea", help="Interact with the morluto/rea base engine & searchable catalog.")
     rea_sub = rea_p.add_subparsers(dest="rea_cmd", required=True)
@@ -135,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--out-dir", required=True)
 
     # mcp
-    mc = sub.add_parser("mcp", help="Start zero-SDK stdio JSON-RPC 2.0 MCP Server (18 curated tools).")
+    mc = sub.add_parser("mcp", help="Start zero-SDK stdio JSON-RPC 2.0 MCP Server (21 curated tools).")
     mc.add_argument("--schema-stats", action="store_true", help="Print MCP schema size stats and exit.")
 
     return p
@@ -212,6 +234,18 @@ def main(argv: list[str] | None = None) -> int:
         _emit(audit_exposure(ns.target))
         return 0
 
+    if ns.cmd == "pe-xref":
+        _emit(find_pe_string_xrefs(ns.target, ns.needle, encoding=ns.encoding, max_hits=ns.max))
+        return 0
+
+    if ns.cmd == "pe-rsrc":
+        _emit(extract_pe_resources(ns.target, max_items=ns.max))
+        return 0
+
+    if ns.cmd == "container":
+        _emit(inspect_container_blob(ns.target, block_size=ns.block_size))
+        return 0
+
     if ns.cmd == "rea":
         if ns.rea_cmd == "status":
             _emit(rea_status())
@@ -262,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             sz = schema_size_bytes()
             _emit(
                 {
-                    "tool_count": 18,
+                    "tool_count": 21,
                     "schema_bytes": sz,
                     "schema_kb": round(sz / 1024, 2),
                     "comparison_vs_raw_rea_kb": 1874.0,
