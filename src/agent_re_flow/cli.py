@@ -1,0 +1,278 @@
+"""CLI entry point for agent-re-flow (`agent-re`, `agent-re-flow`, `re-flow`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from agent_re_flow import __version__
+from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
+from agent_re_flow.doctor import run_doctor
+from agent_re_flow.exposure_audit import audit_exposure
+from agent_re_flow.firmware import analyze_firmware
+from agent_re_flow.ledger import EvidenceLedger, verify_claim, verify_rebuild_vectors
+from agent_re_flow.mcp_server import schema_size_bytes, serve_stdio
+from agent_re_flow.protocol import infer_protocol
+from agent_re_flow.rea_bridge import rea_status, run_rea_command, search_rea_tools
+from agent_re_flow.report import generate_investigation_report
+from agent_re_flow.strings_crypto import extract_strings_and_iocs
+from agent_re_flow.web_electron import analyze_web_or_electron, extract_asar_archive
+
+
+def _emit(data: Any, as_json: bool = True) -> None:
+    if as_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+    else:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="agent-re",
+        description="AI-Native Reverse Engineering CLI & MCP platform built on morluto/rea.",
+    )
+    p.add_argument("--version", action="version", version=f"agent-re-flow {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    # doctor
+    sub.add_parser("doctor", help="Probe REA base, binutils, and external RE engines honestly.")
+
+    # triage
+    t = sub.add_parser("triage", help="Deterministic static triage for PE/ELF/Mach-O/APK/ASAR/PCAP/JS/Firmware.")
+    t.add_argument("target")
+    t.add_argument("--workspace", help="Record evidence entry in <workspace>/.agent-re/")
+
+    # strings
+    s = sub.add_parser("strings", help="Extract ASCII/UTF-16LE strings, IOCs, and crypto constants.")
+    s.add_argument("target")
+    s.add_argument("--min-len", type=int, default=5)
+    s.add_argument("--max", type=int, default=200)
+    s.add_argument("--no-crypto", action="store_true")
+    s.add_argument("--pattern", help="Regex filter on extracted strings")
+
+    # firmware
+    fw = sub.add_parser("firmware", help="MCU/IoT firmware analysis (Cortex-M, ESP-IDF, HEX/UF2, signatures, entropy).")
+    fw.add_argument("target")
+    fw.add_argument("--base", help="Override flash base address (e.g. 0x08000000)")
+    fw.add_argument("--export-mcu-hints", help="Write re_hardware_hints.json for agent-mcu-flow")
+
+    # symbols
+    sym = sub.add_parser("symbols", help="List native symbols via local nm/objdump.")
+    sym.add_argument("target")
+    sym.add_argument("--max", type=int, default=200)
+    sym.add_argument("--filter", dest="filter_text")
+
+    # disasm
+    da = sub.add_parser("disasm", help="Disassemble binary or symbol via local objdump.")
+    da.add_argument("target")
+    da.add_argument("--symbol")
+    da.add_argument("--start")
+    da.add_argument("--stop")
+    da.add_argument("--arch")
+    da.add_argument("--max-lines", type=int, default=160)
+
+    # web
+    wb = sub.add_parser("web", help="Analyze JS bundle, directory, or Electron .asar archive.")
+    wb.add_argument("target")
+    wb.add_argument("--extract-dir", help="Extract Electron .asar files to this directory")
+
+    # extract-asar
+    ex = sub.add_parser("extract-asar", help="Safely extract an Electron .asar archive.")
+    ex.add_argument("asar_path")
+    ex.add_argument("out_dir")
+
+    # protocol
+    pr = sub.add_parser("protocol", help="Infer binary/serial/USB protocol fields & CRC from frames.")
+    pr.add_argument("target")
+    pr.add_argument("--scaffold-out", help="Write standalone Python protocol dissector")
+
+    # exposure
+    exp = sub.add_parser("exposure", help="Blue-team anti-RE exposure audit (0-100 score & A-F grade).")
+    exp.add_argument("target")
+
+    # rea
+    rea_p = sub.add_parser("rea", help="Interact with the morluto/rea base engine & searchable catalog.")
+    rea_sub = rea_p.add_subparsers(dest="rea_cmd", required=True)
+    rea_sub.add_parser("status", help="Show REA invocation mode and companion ecosystem adapters.")
+    rcat = rea_sub.add_parser("search", help="Search REA's 20 tool families & commands.")
+    rcat.add_argument("query", nargs="?", default="")
+    rcat.add_argument("--domain")
+    rrun = rea_sub.add_parser("run", help="Run any morluto/rea CLI command with optional Evidence capture.")
+    rrun.add_argument("command")
+    rrun.add_argument("rea_args", nargs=argparse.REMAINDER)
+    rrun.add_argument("--dry-run", action="store_true")
+    rrun.add_argument("--no-json", action="store_true")
+    rrun.add_argument("--timeout", type=float, default=120.0)
+    rrun.add_argument("--workspace")
+
+    # evidence
+    ev = sub.add_parser("evidence", help="Inspect workspace .agent-re/ Evidence Ledger.")
+    ev.add_argument("--workspace", default=".")
+    ev.add_argument("--limit", type=int, default=50)
+
+    # verify
+    vf = sub.add_parser("verify", help="Mechanically verify an RE claim against ground truth.")
+    vf.add_argument("target")
+    vf.add_argument(
+        "claim_type",
+        choices=["format_is", "has_string", "has_import", "has_crypto", "cortex_m_reset", "protocol_checksum"],
+    )
+    vf.add_argument("expected")
+    vf.add_argument("--workspace")
+
+    # rebuild-check
+    rb = sub.add_parser("rebuild-check", help="Differential oracle: test reconstructed Python func vs golden I/O vectors.")
+    rb.add_argument("module_path")
+    rb.add_argument("func_name")
+    rb.add_argument("vectors_path")
+
+    # report
+    rp = sub.add_parser("report", help="Generate zero-CDN HTML+SVG, Markdown, and JSON RE report.")
+    rp.add_argument("target")
+    rp.add_argument("--out-dir", required=True)
+
+    # mcp
+    mc = sub.add_parser("mcp", help="Start zero-SDK stdio JSON-RPC 2.0 MCP Server (18 curated tools).")
+    mc.add_argument("--schema-stats", action="store_true", help="Print MCP schema size stats and exit.")
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    ns = parser.parse_args(argv)
+
+    if ns.cmd == "doctor":
+        _emit(run_doctor())
+        return 0
+
+    if ns.cmd == "triage":
+        res = triage_artifact(ns.target)
+        if ns.workspace:
+            ev = EvidenceLedger(ns.workspace).record(
+                tool="triage",
+                target=res["target"],
+                backend=res["backend_used"],
+                data=res,
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        _emit(res)
+        return 0
+
+    if ns.cmd == "strings":
+        _emit(
+            extract_strings_and_iocs(
+                ns.target,
+                min_length=ns.min_len,
+                max_strings=ns.max,
+                include_crypto=not ns.no_crypto,
+                pattern=ns.pattern,
+            )
+        )
+        return 0
+
+    if ns.cmd == "firmware":
+        base_int = int(ns.base, 0) if ns.base else None
+        _emit(analyze_firmware(ns.target, base_address=base_int, export_mcu_hints_path=ns.export_mcu_hints))
+        return 0
+
+    if ns.cmd == "symbols":
+        _emit(list_native_symbols(ns.target, max_symbols=ns.max, filter_text=ns.filter_text))
+        return 0
+
+    if ns.cmd == "disasm":
+        _emit(
+            disassemble_binary(
+                ns.target,
+                symbol=ns.symbol,
+                start_address=ns.start,
+                stop_address=ns.stop,
+                arch=ns.arch,
+                max_lines=ns.max_lines,
+            )
+        )
+        return 0
+
+    if ns.cmd == "web":
+        _emit(analyze_web_or_electron(ns.target, extract_dir=ns.extract_dir))
+        return 0
+
+    if ns.cmd == "extract-asar":
+        _emit(extract_asar_archive(ns.asar_path, ns.out_dir))
+        return 0
+
+    if ns.cmd == "protocol":
+        _emit(infer_protocol(ns.target, scaffold_out=ns.scaffold_out))
+        return 0
+
+    if ns.cmd == "exposure":
+        _emit(audit_exposure(ns.target))
+        return 0
+
+    if ns.cmd == "rea":
+        if ns.rea_cmd == "status":
+            _emit(rea_status())
+            return 0
+        if ns.rea_cmd == "search":
+            _emit(search_rea_tools(query=ns.query, domain=ns.domain))
+            return 0
+        if ns.rea_cmd == "run":
+            extra = [a for a in ns.rea_args if a != "--"]
+            res = run_rea_command(
+                ns.command,
+                args=extra,
+                json_output=not ns.no_json,
+                dry_run=ns.dry_run,
+                timeout_sec=ns.timeout,
+            )
+            if ns.workspace and not res.get("dry_run"):
+                ev = EvidenceLedger(ns.workspace).record(
+                    tool=f"rea:{ns.command}",
+                    target=" ".join(extra),
+                    backend=f"morluto/rea({res.get('rea_mode', 'unknown')})",
+                    data=res,
+                )
+                res["evidence_id"] = ev["evidence_id"]
+            _emit(res)
+            return 0 if (res.get("dry_run") or res.get("ok")) else 1
+
+    if ns.cmd == "evidence":
+        _emit(EvidenceLedger(ns.workspace).list_entries(limit=ns.limit))
+        return 0
+
+    if ns.cmd == "verify":
+        verdict = verify_claim(ns.target, ns.claim_type, ns.expected, workspace=ns.workspace)
+        _emit(verdict)
+        return 0 if verdict["status"] == "VERIFIED" else 2
+
+    if ns.cmd == "rebuild-check":
+        res = verify_rebuild_vectors(ns.module_path, ns.func_name, ns.vectors_path)
+        _emit(res)
+        return 0 if res["all_passed"] else 2
+
+    if ns.cmd == "report":
+        _emit(generate_investigation_report(ns.target, ns.out_dir))
+        return 0
+
+    if ns.cmd == "mcp":
+        if ns.schema_stats:
+            sz = schema_size_bytes()
+            _emit(
+                {
+                    "tool_count": 18,
+                    "schema_bytes": sz,
+                    "schema_kb": round(sz / 1024, 2),
+                    "comparison_vs_raw_rea_kb": 1874.0,
+                }
+            )
+            return 0
+        return serve_stdio()
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
