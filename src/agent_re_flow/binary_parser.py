@@ -595,6 +595,219 @@ def parse_pcap_header(data: bytes) -> dict[str, Any]:
     }
 
 
+_WASM_SECTION_NAMES: dict[int, str] = {
+    0: "custom",
+    1: "type",
+    2: "import",
+    3: "function",
+    4: "table",
+    5: "memory",
+    6: "global",
+    7: "export",
+    8: "start",
+    9: "element",
+    10: "code",
+    11: "data",
+    12: "data_count",
+}
+
+
+def _read_uleb128(data: bytes, pos: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while pos < len(data) and shift < 35:
+        b = data[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return result, pos
+        shift += 7
+    raise ValueError("Truncated or malformed LEB128 integer")
+
+
+def _read_wasm_name(data: bytes, pos: int) -> tuple[str, int]:
+    n, pos = _read_uleb128(data, pos)
+    if pos + n > len(data):
+        raise ValueError("Truncated WASM UTF-8 name")
+    return data[pos : pos + n].decode("utf-8", errors="replace"), pos + n
+
+
+def parse_wasm(data: bytes) -> dict[str, Any]:
+    """Parse WebAssembly binary header, sections, custom/debug sections, imports, and exports."""
+    if len(data) < 8 or data[:4] != b"\x00asm":
+        return {"valid": False, "error": "Missing WASM magic"}
+    version = struct.unpack_from("<I", data, 4)[0]
+    pos = 8
+    sections: list[dict[str, Any]] = []
+    custom_sections: list[str] = []
+    imports: list[dict[str, str]] = []
+    exports: list[dict[str, Any]] = []
+    has_name_section = False
+    has_debug_sections = False
+    source_mapping_url = ""
+
+    kind_map = {0: "func", 1: "table", 2: "mem", 3: "global", 4: "tag"}
+
+    while pos < len(data):
+        sec_id = data[pos]
+        pos += 1
+        try:
+            sec_size, pos = _read_uleb128(data, pos)
+        except ValueError:
+            break
+        sec_end = pos + sec_size
+        if sec_end > len(data):
+            break
+        sec_name = _WASM_SECTION_NAMES.get(sec_id, f"unknown({sec_id})")
+        sec_entry: dict[str, Any] = {"id": sec_id, "name": sec_name, "size": sec_size}
+
+        if sec_id == 0:  # custom section
+            try:
+                cname, cpos = _read_wasm_name(data, pos)
+                sec_entry["custom_name"] = cname
+                custom_sections.append(cname)
+                if cname == "name":
+                    has_name_section = True
+                if cname.startswith(".debug_"):
+                    has_debug_sections = True
+                if cname == "sourceMappingURL" and cpos < sec_end:
+                    url, _ = _read_wasm_name(data, cpos)
+                    source_mapping_url = url
+            except ValueError:
+                pass
+        elif sec_id == 2:  # import section
+            try:
+                count, cpos = _read_uleb128(data, pos)
+                for _ in range(min(count, 200)):
+                    if cpos >= sec_end:
+                        break
+                    mod, cpos = _read_wasm_name(data, cpos)
+                    fld, cpos = _read_wasm_name(data, cpos)
+                    if cpos >= sec_end:
+                        break
+                    desc_kind = data[cpos]
+                    cpos += 1
+                    if desc_kind == 0:  # func typeidx
+                        _, cpos = _read_uleb128(data, cpos)
+                    elif desc_kind == 1:  # table: elemtype + limits
+                        cpos += 1
+                        flags, cpos = _read_uleb128(data, cpos)
+                        _, cpos = _read_uleb128(data, cpos)
+                        if flags & 1:
+                            _, cpos = _read_uleb128(data, cpos)
+                    elif desc_kind == 2:  # mem: limits
+                        flags, cpos = _read_uleb128(data, cpos)
+                        _, cpos = _read_uleb128(data, cpos)
+                        if flags & 1:
+                            _, cpos = _read_uleb128(data, cpos)
+                    elif desc_kind == 3:  # global: valtype + mut
+                        cpos += 2
+                    elif desc_kind == 4:  # tag
+                        cpos += 1
+                        _, cpos = _read_uleb128(data, cpos)
+                    else:
+                        break
+                    if len(imports) < 100:
+                        imports.append({"module": mod, "name": fld, "kind": kind_map.get(desc_kind, str(desc_kind))})
+            except ValueError:
+                pass
+        elif sec_id == 7:  # export section
+            try:
+                count, cpos = _read_uleb128(data, pos)
+                for _ in range(min(count, 200)):
+                    if cpos >= sec_end:
+                        break
+                    ename, cpos = _read_wasm_name(data, cpos)
+                    if cpos >= sec_end:
+                        break
+                    desc_kind = data[cpos]
+                    cpos += 1
+                    idx, cpos = _read_uleb128(data, cpos)
+                    if len(exports) < 100:
+                        exports.append({"name": ename, "kind": kind_map.get(desc_kind, str(desc_kind)), "index": idx})
+            except ValueError:
+                pass
+
+        sections.append(sec_entry)
+        pos = sec_end
+
+    return {
+        "valid": True,
+        "format": "WebAssembly",
+        "version": version,
+        "section_count": len(sections),
+        "sections": sections[:64],
+        "custom_sections": custom_sections[:50],
+        "has_name_section": has_name_section,
+        "has_debug_sections": has_debug_sections,
+        "source_mapping_url": source_mapping_url,
+        "import_count": len(imports),
+        "imports": imports,
+        "export_count": len(exports),
+        "exports": exports,
+    }
+
+
+def parse_pcapng_header(data: bytes) -> dict[str, Any]:
+    """Parse PCAPNG section header, interface link types, and packet counts."""
+    if len(data) < 28 or data[:4] != b"\x0a\x0d\x0d\x0a":
+        return {"valid": False, "error": "Not PCAPNG"}
+    bom_le = struct.unpack_from("<I", data, 8)[0]
+    if bom_le == 0x1A2B3C4D:
+        endian = "<"
+    elif struct.unpack_from(">I", data, 8)[0] == 0x1A2B3C4D:
+        endian = ">"
+    else:
+        return {"valid": False, "error": "Invalid PCAPNG byte-order magic"}
+
+    pos = 0
+    link_types: list[int] = []
+    pkt_count = 0
+    total_cap = 0
+    sections_count = 0
+    version_str = ""
+
+    while pos + 12 <= len(data) and pkt_count < 200_000:
+        btype, btotal = struct.unpack_from(endian + "II", data, pos)
+        if btotal < 12 or pos + btotal > len(data):
+            break
+        if btype == 0x0A0D0D0A and btotal >= 28:
+            # Section Header Block may switch endianness
+            if struct.unpack_from("<I", data, pos + 8)[0] == 0x1A2B3C4D:
+                endian = "<"
+            elif struct.unpack_from(">I", data, pos + 8)[0] == 0x1A2B3C4D:
+                endian = ">"
+            btotal = struct.unpack_from(endian + "I", data, pos + 4)[0]
+            if btotal < 28 or pos + btotal > len(data):
+                break
+            vmaj, vmin = struct.unpack_from(endian + "HH", data, pos + 12)
+            if not version_str:
+                version_str = f"{vmaj}.{vmin}"
+            sections_count += 1
+        elif btype == 0x00000001 and btotal >= 20:  # IDB
+            ltype = struct.unpack_from(endian + "H", data, pos + 8)[0]
+            link_types.append(ltype)
+        elif btype == 0x00000006 and btotal >= 32:  # EPB
+            cap_len = struct.unpack_from(endian + "I", data, pos + 20)[0]
+            pkt_count += 1
+            total_cap += cap_len
+        elif btype == 0x00000003 and btotal >= 16:  # SPB
+            orig_len = struct.unpack_from(endian + "I", data, pos + 8)[0]
+            pkt_count += 1
+            total_cap += min(orig_len, btotal - 16)
+        pos += btotal
+
+    return {
+        "valid": True,
+        "format": "PCAPNG",
+        "version": version_str or "1.0",
+        "section_count": sections_count,
+        "link_types": link_types,
+        "packet_count": pkt_count,
+        "captured_bytes": total_cap,
+    }
+
+
 def detect_artifact_kind(path: Path, data: bytes) -> str:
     """Identify artifact kind using magic bytes first, then extension heuristics."""
     ext = path.suffix.lower()
@@ -614,6 +827,8 @@ def detect_artifact_kind(path: Path, data: bytes) -> str:
         return "zip"
     if ext == ".asar" or (len(data) >= 16 and struct.unpack_from("<I", data, 0)[0] == 4 and data[16:17] == b"{"):
         return "asar"
+    if len(data) >= 28 and data[:4] == b"\x0a\x0d\x0d\x0a":
+        return "pcapng"
     if len(data) >= 24 and data[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4"):
         return "pcap"
     if len(data) >= 4 and data[:4] == b"\x00asm":
@@ -622,6 +837,8 @@ def detect_artifact_kind(path: Path, data: bytes) -> str:
         return "firmware_uf2"
     if ext == ".hex" and data.lstrip().startswith(b":"):
         return "firmware_hex"
+    if ext in (".srec", ".s19", ".s28", ".s37", ".mot") or data.lstrip()[:2] in (b"S0", b"S1", b"S2", b"S3"):
+        return "firmware_srec"
     if ext in (".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx"):
         return "javascript"
     if ext in (".bin", ".fw", ".rom", ".img"):
@@ -685,6 +902,16 @@ def triage_artifact(path: str | Path) -> dict[str, Any]:
     elif kind == "pcap":
         details = parse_pcap_header(data)
         recommended_next = ["agent-re protocol <target>"]
+    elif kind == "pcapng":
+        details = parse_pcapng_header(data)
+        recommended_next = ["agent-re protocol <target>"]
+    elif kind == "wasm":
+        details = parse_wasm(data)
+        recommended_next = [
+            "agent-re exposure <target>",
+            "agent-re strings <target>",
+            "agent-re rea run compare-wasm-interfaces <target>",
+        ]
     elif kind == "javascript":
         text = data.decode("utf-8", errors="replace")
         details = {
@@ -710,6 +937,11 @@ def triage_artifact(path: str | Path) -> dict[str, Any]:
             "agent-re strings <target> --crypto",
         ]
 
+    from agent_re_flow.capabilities import detect_capabilities, detect_toolchains_and_packers
+
+    toolchains = detect_toolchains_and_packers(data, kind, details)
+    capabilities = detect_capabilities(data, kind, details)
+
     return {
         "target": str(p),
         "file_name": p.name,
@@ -719,5 +951,7 @@ def triage_artifact(path: str | Path) -> dict[str, Any]:
         "overall_entropy": overall_entropy,
         "backend_used": "builtin_deterministic",
         "details": details,
+        "toolchains": toolchains,
+        "capabilities": capabilities,
         "recommended_next": recommended_next,
     }

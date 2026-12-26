@@ -34,17 +34,18 @@ def test_doctor_and_rea_bridge_honesty() -> None:
     assert dry["command"] == "analyze-javascript-application"
 
 
-def test_mcp_server_21_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_path: Path) -> None:
-    assert len(TOOLS) == 21
+def test_mcp_server_23_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_path: Path) -> None:
+    assert len(TOOLS) == 23
     sz = schema_size_bytes()
-    # Hard token-budget assertion: < 14 KB vs raw REA's 1.83 MB!
-    assert sz < 14_000, f"MCP schema bloated to {sz} bytes!"
+    # Hard token-budget assertion: < 13.5 KB vs raw REA's 1.83 MB!
+    assert sz < 13_500, f"MCP schema bloated to {sz} bytes!"
 
     init_resp = handle_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert init_resp and init_resp["result"]["serverInfo"]["name"] == "agent-re-flow"
+    assert init_resp["result"]["serverInfo"]["version"] == "0.2.0"
 
     list_resp = handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-    assert list_resp and len(list_resp["result"]["tools"]) == 21
+    assert list_resp and len(list_resp["result"]["tools"]) == 23
 
     call_resp = handle_rpc_request(
         {
@@ -61,6 +62,64 @@ def test_mcp_server_21_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_
     payload = json.loads(call_resp["result"]["content"][0]["text"])
     assert payload["kind"] == "pe"
     assert payload["evidence_id"].startswith("EV-")
+    assert "toolchains" in payload and "capabilities" in payload
+
+    # Test new MCP tools: diff_artifacts & workspace_handoff
+    pe_copy = tmp_path / "copy.exe"
+    raw = bytearray(pe64_path.read_bytes())
+    raw[0x450] ^= 0xFF
+    pe_copy.write_bytes(bytes(raw))
+    diff_resp = handle_rpc_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "diff_artifacts",
+                "arguments": {"target_a": str(pe64_path), "target_b": str(pe_copy)},
+            },
+        }
+    )
+    assert diff_resp and diff_resp["result"]["isError"] is False
+    diff_data = json.loads(diff_resp["result"]["content"][0]["text"])
+    assert diff_data["identical"] is False
+    assert diff_data["byte_diff_range_count"] >= 1
+
+    ann_resp = handle_rpc_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "workspace_handoff",
+                "arguments": {
+                    "workspace": str(tmp_path),
+                    "action": "annotate",
+                    "target": str(pe64_path),
+                    "key": "0x1000",
+                    "label": "decrypt_entry",
+                    "note": "AES S-Box referenced nearby",
+                },
+            },
+        }
+    )
+    assert ann_resp and ann_resp["result"]["isError"] is False
+
+    ho_resp = handle_rpc_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "workspace_handoff",
+                "arguments": {"workspace": str(tmp_path), "action": "export"},
+            },
+        }
+    )
+    assert ho_resp and ho_resp["result"]["isError"] is False
+    ho_data = json.loads(ho_resp["result"]["content"][0]["text"])
+    assert len(ho_data["annotations"]) == 1
+    assert "decrypt_entry" in ho_data["handoff_markdown"]
 
 
 def test_cli_end_to_end_and_stdio_mcp_roundtrip(pe64_path: Path) -> None:
@@ -99,6 +158,6 @@ def test_cli_end_to_end_and_stdio_mcp_roundtrip(pe64_path: Path) -> None:
     assert mcp_proc.returncode == 0, mcp_proc.stderr
     resps = [json.loads(ln) for ln in mcp_proc.stdout.strip().splitlines()]
     assert len(resps) == 3
-    assert len(resps[1]["result"]["tools"]) == 21
+    assert len(resps[1]["result"]["tools"]) == 23
     call_data = json.loads(resps[2]["result"]["content"][0]["text"])
     assert call_data["matched_count"] >= 2

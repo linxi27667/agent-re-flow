@@ -64,10 +64,57 @@ def test_differential_rebuild_oracle(tmp_path: Path) -> None:
     assert res["all_passed"] is True
     assert res["passed"] == 2 and res["total"] == 2
 
+    # Round-trip inverse check
+    rt_mod = tmp_path / "codec.py"
+    rt_mod.write_text(
+        "def enc(buf: bytes) -> bytes:\n"
+        "    return bytes(b ^ 0x5A for b in buf)\n"
+        "def dec(buf: bytes) -> bytes:\n"
+        "    return bytes(b ^ 0x5A for b in buf)\n",
+        encoding="utf-8",
+    )
+    rt_vec = tmp_path / "rt_vectors.json"
+    rt_vec.write_text(
+        json.dumps([{"name": "rt1", "args": [{"hex": "0102ff"}], "expected": {"hex": "5b58a5"}}]),
+        encoding="utf-8",
+    )
+    rt_res = verify_rebuild_vectors(rt_mod, "enc", rt_vec, roundtrip_func="dec")
+    assert rt_res["all_passed"] is True
+    assert rt_res["roundtrip_all_passed"] is True
+
+
+def test_new_claim_types_and_handoff_knowledge_graph(pe64_path: Path, tmp_path: Path) -> None:
+    ws = tmp_path / "kg_ws"
+    # has_bytes at exact offset (AES S-Box starts at 0x400 in synthetic PE64)
+    assert verify_claim(pe64_path, "has_bytes", "0x400:637c777b", workspace=ws)["status"] == "VERIFIED"
+    assert verify_claim(pe64_path, "has_bytes", "0x400:deadbeef", workspace=ws)["status"] == "REFUTED"
+    # has_capability
+    assert verify_claim(pe64_path, "has_capability", "crypto/symmetric-block", workspace=ws)["status"] == "VERIFIED"
+    # has_export (synthetic PE64 has no exports -> REFUTED)
+    assert verify_claim(pe64_path, "has_export", "NoSuchExport", workspace=ws)["status"] == "REFUTED"
+    # pe_rsrc_id (synthetic PE64 has no .rsrc -> REFUTED)
+    assert verify_claim(pe64_path, "pe_rsrc_id", "32813", workspace=ws)["status"] == "REFUTED"
+    # exposure_max_score (synthetic PE64 has score >= 40)
+    assert verify_claim(pe64_path, "exposure_max_score", "100", workspace=ws)["status"] == "VERIFIED"
+    assert verify_claim(pe64_path, "exposure_max_score", "10", workspace=ws)["status"] == "REFUTED"
+
+    ledger = EvidenceLedger(ws)
+    ledger.annotate(str(pe64_path), "0x400", "aes_sbox_table", note="Forward S-Box")
+    ledger.add_unknown("dynamic_key", "Key schedule not yet traced dynamically", next_action="rea run analyze")
+    md_out = tmp_path / "HANDOFF.md"
+    ho = ledger.export_handoff(out_md=md_out)
+    assert md_out.is_file()
+    assert len(ho["verified_facts"]) == 3
+    assert len(ho["refuted_claims"]) == 4
+    assert "aes_sbox_table" in ho["handoff_markdown"]
+    assert "dynamic_key" in ho["handoff_markdown"]
+
 
 def test_zero_cdn_html_svg_and_markdown_report(pe64_path: Path, tmp_path: Path) -> None:
+    ws = tmp_path / "rep_ws"
+    verify_claim(pe64_path, "format_is", "pe", workspace=ws)
     out = tmp_path / "rep"
-    res = generate_investigation_report(pe64_path, out)
+    res = generate_investigation_report(pe64_path, out, workspace=ws, ai_pack=True)
     html_p = Path(res["html_report"])
     md_p = Path(res["markdown_report"])
     json_p = Path(res["evidence_json"])
@@ -75,8 +122,16 @@ def test_zero_cdn_html_svg_and_markdown_report(pe64_path: Path, tmp_path: Path) 
 
     html_txt = html_p.read_text(encoding="utf-8")
     assert "<svg" in html_txt
+    assert "Toolchains &amp; Packers" in html_txt
+    assert "Detected Capabilities" in html_txt
+    assert "Verified Ledger Facts" in html_txt
     # Zero CDN guarantee: no external script/stylesheet/CDN URLs (ignoring XML svg namespace)
     stripped_ns = html_txt.replace('xmlns="http://www.w3.org/2000/svg"', "")
     assert "http://" not in stripped_ns and "https://" not in stripped_ns
     assert "<script" not in html_txt.lower()
     assert "Explicit Unknowns" in html_txt
+
+    pack_dir = Path(res["ai_pack_dir"])
+    assert pack_dir.is_dir()
+    for fname in ("AGENTS.md", "INDEX.md", "strings.txt", "imports_exports.json", "capabilities.json"):
+        assert (pack_dir / fname).is_file(), f"Missing AI pack file: {fname}"

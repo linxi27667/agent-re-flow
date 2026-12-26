@@ -1,6 +1,6 @@
-"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 21 curated low-token RE tools.
+"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 23 curated low-token RE tools.
 
-Designed as a thin, progressive-disclosure shell (~11 KB schema vs raw REA's ~1.83 MB)
+Designed as a thin, progressive-disclosure shell (<12 KB schema vs raw REA's ~1.83 MB)
 on top of morluto/rea + zero-dependency deterministic engines.
 """
 
@@ -12,11 +12,17 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
-from agent_re_flow.ledger import EvidenceLedger, verify_claim, verify_rebuild_vectors
+from agent_re_flow.ledger import (
+    SUPPORTED_CLAIM_TYPES,
+    EvidenceLedger,
+    verify_claim,
+    verify_rebuild_vectors,
+)
 from agent_re_flow.pe_desktop import (
     extract_pe_resources,
     find_pe_string_xrefs,
@@ -31,12 +37,12 @@ from agent_re_flow.web_electron import analyze_web_or_electron, extract_asar_arc
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "doctor",
-        "description": "Honest local environment diagnostic checking morluto/rea (CLI, local fork, npx), Node.js, binutils (objdump/readelf/nm/strings/arm-none-eabi), Ghidra, IDA, Rizin/r2, Frida, JADX, APKTool, x64dbg, binwalk, tshark, usb-rea, and bla.",
+        "description": "Honest probe of morluto/rea, Node, binutils, Ghidra, IDA, Rizin, Frida, JADX, x64dbg, binwalk, capa, diec, unblob, ksc, usb-rea, bla.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "triage_artifact",
-        "description": "Zero-dependency deterministic triage for PE/PE32+, ELF32/64, Mach-O, Android APK, JAR/ZIP, Electron ASAR, PCAP, JavaScript, or raw firmware. Optionally records evidence into workspace `.agent-re/` ledger.",
+        "description": "Zero-dep triage (PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/JS/Firmware) with toolchain & capability detection; optional `.agent-re/` ledger write.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -48,7 +54,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "extract_strings",
-        "description": "Extract ASCII & UTF-16LE strings with exact file offsets, categorized IOCs (URLs, WebSockets, IPs, paths, registry, SQL, AT commands, MQTT topics, secrets), and cryptographic constants (AES S-box, SHA-256, MD5, CRC32, ChaCha20, TEA).",
+        "description": "Extract ASCII/UTF-16LE strings with offsets, IOCs (URLs/IPs/paths/SQL/AT/MQTT/secrets), and crypto constants (AES/SHA256/CRC32/ChaCha20/TEA).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -63,13 +69,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "analyze_firmware",
-        "description": "Embedded MCU & IoT firmware analyzer: Intel HEX/UF2/raw .bin decoding, ARM Cortex-M vector table detection, ESP-IDF header & partition table parsing, binwalk-style signature scan, entropy profile, MMIO peripheral hints, and agent-mcu-flow export.",
+        "description": "MCU/IoT firmware analyzer: HEX/SREC/UF2/raw decoding, Cortex-M vectors, ESP-IDF, RTOS hints, signatures, safe carving, MMIO & mcu-hints export.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string"},
                 "base_address": {"type": "string"},
                 "export_mcu_hints_path": {"type": "string"},
+                "carve_dir": {"type": "string"},
             },
             "required": ["target"],
         },
@@ -89,7 +96,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "disassemble_binary",
-        "description": "Disassemble a native binary, symbol, or address window using local `objdump` or `arm-none-eabi-objdump`.",
+        "description": "Disassemble binary, symbol, or address range via local `objdump` or `arm-none-eabi-objdump`.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -105,7 +112,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "analyze_web_electron",
-        "description": "Analyze JavaScript/TypeScript bundles, directories, or Electron `.asar` archives for API routes, WebSockets, auth headers, IPC channels, source maps, and obfuscation signals.",
+        "description": "Analyze JS/TS bundles, folders, or Electron `.asar` archives for routes, IPC, headers, source maps, and obfuscation.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -117,7 +124,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "extract_asar",
-        "description": "Safely extract files from an Electron `.asar` archive into an output directory with path-traversal protection.",
+        "description": "Safely extract an Electron `.asar` archive with path-traversal protection.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -130,33 +137,37 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "infer_protocol",
-        "description": "Infer binary wire/serial/USB/Modbus protocol layout (preamble, constant/counter/length/payload roles, trailing CRC16/CRC8/SUM8/XOR8/CRC32 LE/BE) from hex/JSONL/PCAP frames and optionally scaffold a runnable Python dissector.",
+        "description": "Infer binary/serial/USB/PCAPNG protocol layout, 20 CRCs (trailing/interior), LOO labeled-action fits, Python dissector & `.ksy` schema.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string"},
                 "scaffold_out": {"type": "string"},
+                "ksy_out": {"type": "string"},
             },
             "required": ["target"],
         },
     },
     {
         "name": "audit_exposure",
-        "description": "Blue-team anti-RE exposure audit (inspired by bla): computes 0-100 exposure score, A-F hardening grade, and concrete remediations for PE, ELF, APK, ASAR, JS, or firmware.",
+        "description": "Blue-team anti-RE exposure audit for files or release dirs: 0-100 score, honest A-F grade, coverage gaps, optional SARIF 2.1.0.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target": {"type": "string"}},
+            "properties": {
+                "target": {"type": "string"},
+                "sarif_out": {"type": "string"},
+            },
             "required": ["target"],
         },
     },
     {
         "name": "rea_status",
-        "description": "Inspect the morluto/rea base engine invocation readiness (global CLI, local fork dist, or npx) and companion RE ecosystem adapters.",
+        "description": "Inspect morluto/rea invocation readiness (global CLI, local fork dist, npx) and companion adapters.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "rea_search_tools",
-        "description": "Search morluto/rea v7.1.0's 20 official tool families and CLI commands on demand without loading its 1.83 MB MCP schema.",
+        "description": "Search morluto/rea v7.1.0's 20 official tool families without loading its 1.83 MB schema.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,7 +178,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "rea_run",
-        "description": "Invoke any morluto/rea CLI command (e.g. analyze, inspect, decompile, analyze-javascript-application, extract-firmware) with optional dry_run preview and automatic Evidence Ledger capture.",
+        "description": "Run a morluto/rea CLI command with optional dry_run preview and `.agent-re/` ledger recording.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -183,7 +194,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "evidence_list",
-        "description": "List recorded evidence entries and claim verification verdicts from the workspace `.agent-re/` ledger.",
+        "description": "List evidence entries, claim verdicts, and knowledge graph from workspace `.agent-re/` ledger.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -194,7 +205,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "evidence_record",
-        "description": "Record a structured observation or external tool result into the persistent `.agent-re/` Evidence Ledger.",
+        "description": "Record a structured observation or external tool result into `.agent-re/` ledger.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -210,22 +221,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "verify_claim",
-        "description": "Mechanically verify an RE claim against deterministic ground truth (`format_is`, `has_string`, `has_import`, `has_crypto`, `cortex_m_reset`, `protocol_checksum`), returning VERIFIED, REFUTED, or UNVERIFIED.",
+        "description": "Mechanically verify an RE claim against deterministic ground truth (11 claim types); returns VERIFIED/REFUTED/UNVERIFIED.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string"},
-                "claim_type": {
-                    "type": "string",
-                    "enum": [
-                        "format_is",
-                        "has_string",
-                        "has_import",
-                        "has_crypto",
-                        "cortex_m_reset",
-                        "protocol_checksum",
-                    ],
-                },
+                "claim_type": {"type": "string", "enum": list(SUPPORTED_CLAIM_TYPES)},
                 "expected": {"type": "string"},
                 "workspace": {"type": "string"},
             },
@@ -234,32 +235,35 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "verify_rebuild",
-        "description": "Differential rebuild oracle: execute a reconstructed Python function against a JSON file of golden I/O vectors to verify byte-exact behavioral parity.",
+        "description": "Differential rebuild oracle: test a reconstructed Python func against golden I/O vectors with optional inverse round-trip check.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "module_path": {"type": "string"},
                 "func_name": {"type": "string"},
                 "vectors_path": {"type": "string"},
+                "roundtrip_func": {"type": "string"},
             },
             "required": ["module_path", "func_name", "vectors_path"],
         },
     },
     {
         "name": "generate_report",
-        "description": "Generate a zero-CDN offline HTML (+ inline SVG entropy map), Markdown report, and JSON evidence bundle for a target artifact.",
+        "description": "Generate zero-CDN HTML+SVG, Markdown, JSON evidence bundle, and optional IDA-NO-MCP-style AI workspace pack.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string"},
                 "out_dir": {"type": "string"},
+                "workspace": {"type": "string"},
+                "ai_pack": {"type": "boolean", "default": False},
             },
             "required": ["target", "out_dir"],
         },
     },
     {
         "name": "pe_string_xrefs",
-        "description": "Find ASCII/UTF-16LE string VAs in PE32/PE32+ binaries and locate x86 PUSH/MOV or x64 RIP-relative LEA code xrefs + nearby CALLs.",
+        "description": "Find ASCII/UTF-16LE string VAs in PE32/PE32+ and locate x86 PUSH/MOV or x64 RIP-relative LEA xrefs + nearby CALLs.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -273,7 +277,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "extract_pe_resources",
-        "description": "Parse Win32 .rsrc RT_MENU (WM_COMMAND IDs), RT_DIALOG controls, and RT_STRING entries with zero external dependencies.",
+        "description": "Parse Win32 .rsrc RT_MENU (WM_COMMAND IDs), RT_DIALOG controls, and RT_STRING entries with zero deps.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -285,7 +289,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "inspect_container",
-        "description": "Fingerprint unknown project/binary containers: magic bytes, Shannon entropy, block-size alignment, text encoding hints.",
+        "description": "Fingerprint unknown container blobs: magic bytes, Shannon entropy, block alignment, text encoding hints.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -293,6 +297,35 @@ TOOLS: list[dict[str, Any]] = [
                 "block_size": {"type": "integer", "default": 16},
             },
             "required": ["target"],
+        },
+    },
+    {
+        "name": "diff_artifacts",
+        "description": "Byte-range + structural diff between two artifacts (scalars, sections, imports/exports, strings, capabilities, exposure delta).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_a": {"type": "string"},
+                "target_b": {"type": "string"},
+                "max_byte_ranges": {"type": "integer", "default": 40},
+            },
+            "required": ["target_a", "target_b"],
+        },
+    },
+    {
+        "name": "workspace_handoff",
+        "description": "Context-compaction knowledge graph tool: export handoff snapshot, annotate symbol/offset, or add explicit unknown.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace": {"type": "string", "default": "."},
+                "action": {"type": "string", "enum": ["export", "annotate", "add_unknown"], "default": "export"},
+                "target": {"type": "string"},
+                "key": {"type": "string"},
+                "label": {"type": "string"},
+                "note": {"type": "string", "default": ""},
+                "out_md": {"type": "string"},
+            },
         },
     },
 ]
@@ -331,6 +364,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             args["target"],
             base_address=base_int,
             export_mcu_hints_path=args.get("export_mcu_hints_path"),
+            carve_dir=args.get("carve_dir"),
         )
 
     if name == "list_symbols":
@@ -361,10 +395,14 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         )
 
     if name == "infer_protocol":
-        return infer_protocol(args["target"], scaffold_out=args.get("scaffold_out"))
+        return infer_protocol(
+            args["target"],
+            scaffold_out=args.get("scaffold_out"),
+            ksy_out=args.get("ksy_out"),
+        )
 
     if name == "audit_exposure":
-        return audit_exposure(args["target"])
+        return audit_exposure(args["target"], sarif_out=args.get("sarif_out"))
 
     if name == "rea_status":
         return rea_status()
@@ -411,10 +449,20 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         )
 
     if name == "verify_rebuild":
-        return verify_rebuild_vectors(args["module_path"], args["func_name"], args["vectors_path"])
+        return verify_rebuild_vectors(
+            args["module_path"],
+            args["func_name"],
+            args["vectors_path"],
+            roundtrip_func=args.get("roundtrip_func"),
+        )
 
     if name == "generate_report":
-        return generate_investigation_report(args["target"], args["out_dir"])
+        return generate_investigation_report(
+            args["target"],
+            args["out_dir"],
+            workspace=args.get("workspace"),
+            ai_pack=bool(args.get("ai_pack", False)),
+        )
 
     if name == "pe_string_xrefs":
         return find_pe_string_xrefs(
@@ -429,6 +477,31 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "inspect_container":
         return inspect_container_blob(args["target"], block_size=int(args.get("block_size", 16)))
+
+    if name == "diff_artifacts":
+        return diff_artifacts(
+            args["target_a"],
+            args["target_b"],
+            max_byte_ranges=int(args.get("max_byte_ranges", 40)),
+        )
+
+    if name == "workspace_handoff":
+        ledger = EvidenceLedger(args.get("workspace", "."))
+        action = str(args.get("action", "export")).lower()
+        if action == "annotate":
+            return ledger.annotate(
+                str(args.get("target", "")),
+                str(args.get("key", "")),
+                str(args.get("label", "")),
+                note=str(args.get("note", "")),
+            )
+        if action == "add_unknown":
+            return ledger.add_unknown(
+                str(args.get("key", args.get("label", "unknown"))),
+                str(args.get("note", "")),
+                next_action=str(args.get("target", "")),
+            )
+        return ledger.export_handoff(out_md=args.get("out_md"))
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

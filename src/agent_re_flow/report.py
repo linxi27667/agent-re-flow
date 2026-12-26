@@ -1,4 +1,4 @@
-"""Zero-CDN offline HTML (+ inline SVG charts) & Markdown RE Investigation Report generator."""
+"""Zero-CDN offline HTML (+ inline SVG charts), Markdown, and IDA-NO-MCP-style AI workspace report generator."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.disasm_bridge import disassemble_binary
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
+from agent_re_flow.ledger import EvidenceLedger
 from agent_re_flow.strings_crypto import extract_strings_and_iocs
 
 
@@ -53,15 +55,134 @@ def _render_entropy_svg(entropy_profile: list[dict[str, Any]]) -> str:
     )
 
 
+def _write_ai_workspace_pack(
+    pack_dir: Path,
+    target_path: str | Path,
+    triage: dict[str, Any],
+    strings_full: dict[str, Any],
+    exposure: dict[str, Any],
+    fw: dict[str, Any],
+    verified_facts: list[dict[str, Any]],
+    open_unknowns: list[dict[str, Any]],
+) -> str:
+    """Create a grep-friendly IDA-NO-MCP-style text/JSON workspace for fast AI IDE exploration."""
+    pack_dir.mkdir(parents=True, exist_ok=True)
+    toolchains = triage.get("toolchains", [])
+    capabilities = triage.get("capabilities", [])
+
+    # strings.txt (up to 2,000 entries, one per line)
+    s_lines = [
+        f"{s['offset']}\t{s['encoding']}\t{s['value']}"
+        for s in strings_full["strings"][:2000]
+    ]
+    (pack_dir / "strings.txt").write_text("\n".join(s_lines) + "\n", encoding="utf-8")
+
+    # imports_exports.json
+    imp_exp = {
+        "target": triage["target"],
+        "kind": triage["kind"],
+        "imports": triage["details"].get("imports", {}),
+        "exports": triage["details"].get("exports", []),
+        "needed_libraries": triage["details"].get("needed_libraries", []),
+    }
+    (pack_dir / "imports_exports.json").write_text(json.dumps(imp_exp, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # capabilities.json
+    cap_payload = {
+        "toolchains": toolchains,
+        "capabilities": capabilities,
+        "rtos_middleware": fw.get("rtos_middleware", []),
+        "crypto_constants": strings_full.get("crypto_constants", []),
+    }
+    (pack_dir / "capabilities.json").write_text(json.dumps(cap_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # disasm_summary.asm (only if native PE/ELF and local objdump works)
+    has_disasm = False
+    if triage["kind"] in ("pe", "elf"):
+        try:
+            da = disassemble_binary(target_path, max_lines=400)
+            if da.get("ok") and da.get("disassembly"):
+                (pack_dir / "disasm_summary.asm").write_text(da["disassembly"] + "\n", encoding="utf-8")
+                has_disasm = True
+        except Exception:
+            has_disasm = False
+
+    # INDEX.md
+    idx_lines = [
+        f"# AI Analysis Index — `{triage['file_name']}`",
+        "",
+        f"- **Kind**: `{triage['kind']}`",
+        f"- **SHA-256**: `{triage['hashes']['sha256']}`",
+        f"- **Size**: `{triage['size_bytes']:,}` B",
+        f"- **Exposure**: `{exposure['hardening_grade']}` (`{exposure['exposure_score']}/100`)",
+        f"- **Sections**: `{len(triage['details'].get('sections', []))}`",
+        f"- **Imports (PE DLLs / ELF libs)**: `{triage['details'].get('import_dll_count', len(triage['details'].get('needed_libraries', [])))}`",
+        f"- **Exports**: `{triage['details'].get('export_count', len(triage['details'].get('exports', [])))}`",
+        f"- **Crypto Hits**: `{len(strings_full.get('crypto_constants', []))}`",
+        f"- **Strings Dumped**: `{len(s_lines)}` (`strings.txt`)",
+        f"- **Disassembly Summary**: `{'disasm_summary.asm' if has_disasm else 'unavailable'}`",
+    ]
+    (pack_dir / "INDEX.md").write_text("\n".join(idx_lines) + "\n", encoding="utf-8")
+
+    # AGENTS.md
+    tc_summary = ", ".join(t["name"] for t in toolchains) or "none detected"
+    cap_summary = ", ".join(c["id"] for c in capabilities) or "none detected"
+    agents_lines = [
+        f"# Target Brief: `{triage['file_name']}`",
+        "",
+        f"- **SHA-256**: `{triage['hashes']['sha256']}`",
+        f"- **Kind / Arch**: `{triage['kind']}` / `{fw['inferred_architecture']}`",
+        f"- **Toolchains & Packers**: {tc_summary}",
+        f"- **Capabilities**: {cap_summary}",
+        "",
+        "## Recommended Local Queries",
+        "- Search strings: `rg -i \"<keyword>\" strings.txt`",
+        "- Inspect imports/exports: read `imports_exports.json`",
+        "- Review capabilities/crypto: read `capabilities.json`",
+    ]
+    if has_disasm:
+        agents_lines.append("- Scan entry disassembly: read `disasm_summary.asm`")
+    if verified_facts:
+        agents_lines.extend(["", "## Verified Facts"])
+        for vf in verified_facts[-15:]:
+            agents_lines.append(f"- `{vf.get('claim_type', 'fact')}({vf.get('expected', vf.get('statement', ''))})`")
+    agents_lines.extend(["", "## Explicit Unknowns"])
+    if open_unknowns:
+        for u in open_unknowns[-10:]:
+            agents_lines.append(f"- **{u.get('topic', 'unknown')}**: {u.get('detail', '')}")
+    else:
+        agents_lines.append("- Static analysis only; dynamic runtime behavior remains unverified.")
+    (pack_dir / "AGENTS.md").write_text("\n".join(agents_lines) + "\n", encoding="utf-8")
+
+    return str(pack_dir)
+
+
 def generate_investigation_report(
     target: str | Path,
     out_dir: str | Path,
+    *,
+    workspace: str | Path | None = None,
+    ai_pack: bool = False,
 ) -> dict[str, Any]:
-    """Generate both Markdown and zero-CDN HTML+SVG RE investigation reports for a target artifact."""
+    """Generate Markdown, zero-CDN HTML+SVG, JSON evidence bundle, and optional AI workspace pack."""
     triage = triage_artifact(target)
-    strings = extract_strings_and_iocs(target, min_length=5, max_strings=100, include_crypto=True)
+    strings = extract_strings_and_iocs(
+        target,
+        min_length=5,
+        max_strings=2000 if ai_pack else 100,
+        include_crypto=True,
+    )
     exposure = audit_exposure(target)
     fw = analyze_firmware(target)
+
+    verified_facts: list[dict[str, Any]] = []
+    open_unknowns: list[dict[str, Any]] = []
+    if workspace is not None:
+        ledger = EvidenceLedger(workspace)
+        if ledger.summary_path.is_file():
+            summary = ledger.load_summary()
+            verified_facts = [c for c in summary.get("claims", []) if c.get("status") == "VERIFIED"]
+            open_unknowns = list(summary.get("knowledge", {}).get("unknowns", []))
 
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -70,10 +191,15 @@ def generate_investigation_report(
     html_path = out / f"{stem}_re_report.html"
     json_path = out / f"{stem}_re_evidence.json"
 
+    toolchains = triage.get("toolchains", [])
+    capabilities = triage.get("capabilities", [])
+
     ts = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     bundle = {
         "generated_utc": ts,
         "triage": triage,
+        "toolchains": toolchains,
+        "capabilities": capabilities,
         "strings_summary": {
             "total_unique_strings": strings["total_unique_strings"],
             "ioc_counts": strings["ioc_counts"],
@@ -84,13 +210,16 @@ def generate_investigation_report(
             "inferred_architecture": fw["inferred_architecture"],
             "cortex_m_vector_table": fw["cortex_m_vector_table"],
             "esp_idf": fw["esp_idf"],
+            "rtos_middleware": fw.get("rtos_middleware", []),
             "embedded_signatures": fw["embedded_signatures"][:30],
             "mmio_peripheral_hints": fw["mmio_peripheral_hints"],
         },
         "exposure": exposure,
+        "verified_facts": verified_facts[-30:],
         "unknowns_and_limits": [
             "Static deterministic analysis only; runtime-decrypted payloads or dynamic reflection require Frida/GDB/x64dbg/REA dynamic sessions.",
             "Heuristic MMIO and crypto constant hits confirm byte signatures, not necessarily reachable runtime call paths.",
+            *[f"{u.get('topic', 'unknown')}: {u.get('detail', '')}" for u in open_unknowns[-10:]],
         ],
     }
     json_path.write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -105,6 +234,23 @@ def generate_investigation_report(
         f"- `{c['algorithm']}`: {c['description']} @ `{', '.join(c['offsets'][:4])}`"
         for c in strings.get("crypto_constants", [])
     ) or "- None detected."
+
+    tc_md = "\n".join(
+        f"- **{t['name']}** (`{t['category']}`, confidence=`{t['confidence']}`): {', '.join(t['evidence'][:4])}"
+        for t in toolchains
+    ) or "- None detected."
+
+    cap_md = "\n".join(
+        f"- **`{c['id']}`**: {c['summary']} — evidence: `{', '.join(c['evidence'][:4])}`"
+        for c in capabilities
+    ) or "- None detected."
+
+    facts_md = ""
+    if verified_facts:
+        facts_md = "\n## 4. Verified Claims (from Workspace Ledger)\n\n" + "\n".join(
+            f"- `[VERIFIED]` `{c['claim_type']}({c['expected']})` — {c['reason']}"
+            for c in verified_facts[-20:]
+        ) + "\n"
 
     md_text = f"""# Reverse Engineering Investigation Report — `{triage['file_name']}`
 
@@ -121,6 +267,12 @@ def generate_investigation_report(
 {json.dumps(triage['details'], indent=2, ensure_ascii=False)[:3000]}
 ```
 
+### Toolchains & Packers
+{tc_md}
+
+### Detected Capabilities
+{cap_md}
+
 ## 2. Embedded / Firmware & Crypto Signals
 
 - **Inferred Architecture**: `{fw['inferred_architecture']}`
@@ -133,8 +285,8 @@ def generate_investigation_report(
 ## 3. Blue-Team Anti-RE Exposure Findings
 
 {findings_md}
-
-## 4. Explicit Unknowns & Boundaries
+{facts_md}
+## Explicit Unknowns & Boundaries
 
 - Static deterministic analysis does not execute target code; dynamically unpacked code or runtime-computed endpoints require `agent-re rea run` with Frida/Ghidra/IDA/x64dbg.
 - Recommended next commands:
@@ -142,13 +294,33 @@ def generate_investigation_report(
 
     md_path.write_text(md_text, encoding="utf-8")
 
-    # Zero-CDN offline HTML + inline SVG report
+    # Zero-CDN offline HTML + inline SVG report (NEVER include raw http/https URLs in HTML!)
     ent_svg = _render_entropy_svg(fw["entropy_profile"])
     finding_rows = "".join(
         f"<tr><td><span class='badge sev-{html.escape(f['severity'])}'>{html.escape(f['severity'].upper())}</span></td>"
         f"<td><code>{html.escape(f['code'])}</code></td><td>{html.escape(f['title'])}</td><td>{html.escape(f['remediation'])}</td></tr>"
         for f in exposure["findings"]
     ) or "<tr><td colspan='4'>No high-risk exposure findings triggered.</td></tr>"
+
+    tc_rows = "".join(
+        f"<tr><td><strong>{html.escape(t['name'])}</strong></td><td><code>{html.escape(t['category'])}</code></td>"
+        f"<td>{html.escape(t['confidence'])}</td><td><code>{html.escape(', '.join(t['evidence'][:4]))}</code></td></tr>"
+        for t in toolchains
+    ) or "<tr><td colspan='4'>No specific toolchain or packer markers detected.</td></tr>"
+
+    cap_rows = "".join(
+        f"<tr><td><code>{html.escape(c['id'])}</code></td><td>{html.escape(c['summary'])}</td>"
+        f"<td><code>{html.escape(', '.join(c['evidence'][:4]))}</code></td></tr>"
+        for c in capabilities
+    ) or "<tr><td colspan='3'>No capability rules triggered.</td></tr>"
+
+    facts_html = ""
+    if verified_facts:
+        li = "".join(
+            f"<li><code>VERIFIED</code> <code>{html.escape(c['claim_type'])}({html.escape(c['expected'])})</code> — {html.escape(c['reason'])}</li>"
+            for c in verified_facts[-20:]
+        )
+        facts_html = f"<div class='card'><h2>Verified Ledger Facts</h2><ul style='font-size:13px;padding-left:20px;margin:0;'>{li}</ul></div>"
 
     html_text = f"""<!doctype html>
 <html lang="en">
@@ -188,6 +360,20 @@ def generate_investigation_report(
     </div>
   </div>
   <div class="card">
+    <h2>Toolchains &amp; Packers</h2>
+    <table>
+      <thead><tr><th>Name</th><th>Category</th><th>Confidence</th><th>Evidence</th></tr></thead>
+      <tbody>{tc_rows}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Detected Capabilities</h2>
+    <table>
+      <thead><tr><th>Capability ID</th><th>Summary</th><th>Evidence</th></tr></thead>
+      <tbody>{cap_rows}</tbody>
+    </table>
+  </div>
+  <div class="card">
     <h2>Sliding-Window Shannon Entropy Map</h2>
     {ent_svg}
   </div>
@@ -198,6 +384,7 @@ def generate_investigation_report(
       <tbody>{finding_rows}</tbody>
     </table>
   </div>
+  {facts_html}
   <div class="card">
     <h2>Explicit Unknowns &amp; Next Steps</h2>
     <p style="font-size:13px;color:#475569;">Static deterministic analysis does not execute target code. Escalate dynamic or deep decompilation tasks to the <code>morluto/rea</code> base engine:</p>
@@ -209,7 +396,7 @@ def generate_investigation_report(
 """
     html_path.write_text(html_text, encoding="utf-8")
 
-    return {
+    result: dict[str, Any] = {
         "target": triage["target"],
         "markdown_report": str(md_path),
         "html_report": str(html_path),
@@ -217,3 +404,18 @@ def generate_investigation_report(
         "exposure_grade": exposure["hardening_grade"],
         "exposure_score": exposure["exposure_score"],
     }
+
+    if ai_pack:
+        pack_dir = out / f"{stem}_ai_pack"
+        result["ai_pack_dir"] = _write_ai_workspace_pack(
+            pack_dir,
+            target,
+            triage,
+            strings,
+            exposure,
+            fw,
+            verified_facts,
+            open_unknowns,
+        )
+
+    return result

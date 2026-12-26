@@ -35,10 +35,39 @@ def _run_version(cmd: list[str], timeout: float = 4.0) -> str | None:
         return None
 
 
+def _shallow_search_dirs() -> list[Path]:
+    """Return bounded, shallow standard install directories for Windows/Unix RE tools."""
+    dirs: list[Path] = []
+    if platform.system() == "Windows":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            p = Path(local_app) / "Programs"
+            if p.is_dir():
+                dirs.append(p)
+        for cand in (
+            Path(r"C:\Program Files\Wireshark"),
+            Path(r"C:\Program Files\Ghidra"),
+            Path(r"C:\Program Files\Arm GNU Toolchain"),
+            Path(r"C:\Program Files (x86)\Arm GNU Toolchain"),
+            Path(r"C:\ST"),
+        ):
+            if cand.is_dir():
+                dirs.append(cand)
+        user_local = Path.home() / ".local" / "bin"
+        if user_local.is_dir():
+            dirs.append(user_local)
+    else:
+        for cand in (Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if cand.is_dir():
+                dirs.append(cand)
+    return dirs
+
+
 def _probe_binary(
     names: list[str],
     version_args: list[str] | None = None,
     install_hint: str = "",
+    extra_search_dirs: list[Path] | None = None,
 ) -> dict[str, Any]:
     for name in names:
         found = shutil.which(name)
@@ -49,6 +78,41 @@ def _probe_binary(
                 "executable": found,
                 "version": ver,
             }
+
+    if extra_search_dirs:
+        exe_suffixes = ("", ".exe", ".bat", ".cmd") if platform.system() == "Windows" else ("",)
+        for base in extra_search_dirs:
+            if not base.is_dir():
+                continue
+            for name in names:
+                for suf in exe_suffixes:
+                    fname = name if name.lower().endswith((".exe", ".bat", ".cmd")) else f"{name}{suf}"
+                    direct = base / fname
+                    if direct.is_file():
+                        ver = _run_version([str(direct), *(version_args or ["--version"])]) if version_args is not None else None
+                        return {
+                            "available": True,
+                            "executable": str(direct),
+                            "version": ver,
+                        }
+                # Check one level deep (e.g. C:\ST\STM32CubeCLT_*\...)
+                try:
+                    for sub in base.iterdir():
+                        if not sub.is_dir():
+                            continue
+                        for sub_cand in (sub / name, sub / "bin" / name, sub / "GNU-tools-for-STM32" / "bin" / name):
+                            for suf in exe_suffixes:
+                                p = sub_cand if sub_cand.name.lower().endswith((".exe", ".bat", ".cmd")) else Path(f"{sub_cand}{suf}")
+                                if p.is_file():
+                                    ver = _run_version([str(p), *(version_args or ["--version"])]) if version_args is not None else None
+                                    return {
+                                        "available": True,
+                                        "executable": str(p),
+                                        "version": ver,
+                                    }
+                except OSError:
+                    continue
+
     return {
         "available": False,
         "executable": None,
@@ -81,6 +145,7 @@ def detect_local_rea_repo() -> Path | None:
 
 def run_doctor() -> dict[str, Any]:
     """Probe the REA base engine, local binutils, and external RE frameworks."""
+    extra_dirs = _shallow_search_dirs()
     node = _probe_binary(["node"], ["-v"], "Install Node.js 22/24+ from https://nodejs.org/")
     npx = _probe_binary(["npx", "npx.cmd"], ["-v"], "Bundled with Node.js / npm")
     rea_bin = _probe_binary(
@@ -105,12 +170,16 @@ def run_doctor() -> dict[str, Any]:
         "nm": _probe_binary(["nm"], ["--version"], "Install binutils / MSYS2"),
         "strings": _probe_binary(["strings"], ["--version"], "Built-in pure Python fallback always available"),
         "arm_none_eabi_objdump": _probe_binary(
-            ["arm-none-eabi-objdump"], ["--version"], "Install Arm GNU Toolchain for Cortex-M disassembly"
+            ["arm-none-eabi-objdump"],
+            ["--version"],
+            "Install Arm GNU Toolchain for Cortex-M disassembly",
+            extra_search_dirs=extra_dirs,
         ),
         "ghidra": _probe_binary(
             ["analyzeHeadless", "analyzeHeadless.bat", "ghidraRun", "ghidraRun.bat"],
             None,
             "Download Ghidra from https://github.com/NationalSecurityAgency/ghidra",
+            extra_search_dirs=extra_dirs,
         ),
         "ida": _probe_binary(
             ["idat64", "idat", "ida64", "ida"],
@@ -121,30 +190,79 @@ def run_doctor() -> dict[str, Any]:
             ["rizin", "r2", "radare2"],
             ["-v"],
             "Install Rizin (https://rizin.re) or radare2",
+            extra_search_dirs=extra_dirs,
         ),
         "frida": _probe_binary(
-            ["frida", "frida-ps"], ["--version"], "Run `uv tool install frida-tools`"
+            ["frida", "frida-ps"],
+            ["--version"],
+            "Run `uv tool install frida-tools`",
+            extra_search_dirs=extra_dirs,
         ),
         "jadx": _probe_binary(
-            ["jadx", "jadx.bat"], ["--version"], "Install JADX from https://github.com/skylot/jadx"
+            ["jadx", "jadx.bat"],
+            ["--version"],
+            "Install JADX from https://github.com/skylot/jadx",
+            extra_search_dirs=extra_dirs,
         ),
         "apktool": _probe_binary(
-            ["apktool", "apktool.bat"], ["--version"], "Install apktool for Android resource decoding"
+            ["apktool", "apktool.bat"],
+            ["--version"],
+            "Install apktool for Android resource decoding",
+            extra_search_dirs=extra_dirs,
         ),
         "binwalk": _probe_binary(
-            ["binwalk"], ["--version"], "Built-in firmware signature scanner always available; install Rust binwalk for extraction"
+            ["binwalk"],
+            ["--version"],
+            "Built-in firmware signature scanner/carver always available; install Rust binwalk for full extraction",
+            extra_search_dirs=extra_dirs,
         ),
         "x64dbg": _probe_binary(
-            ["x64dbg", "x32dbg"], None, "Install x64dbg + duty1g/x64dbg-mcp-server on Windows"
+            ["x64dbg", "x32dbg"],
+            None,
+            "Install x64dbg + duty1g/x64dbg-mcp-server on Windows",
+            extra_search_dirs=extra_dirs,
         ),
         "tshark": _probe_binary(
-            ["tshark"], ["-v"], "Install Wireshark/tshark for deep packet dissection"
+            ["tshark"],
+            ["-v"],
+            "Install Wireshark/tshark for deep packet dissection",
+            extra_search_dirs=extra_dirs,
         ),
         "usb_rea": _probe_binary(
-            ["usb-rea"], ["--help"], "Run `uv tool install usb-rea` for USBPcap/usbmon driver gen"
+            ["usb-rea"],
+            ["--help"],
+            "Run `uv tool install usb-rea` for USBPcap/usbmon driver gen",
+            extra_search_dirs=extra_dirs,
         ),
         "bla": _probe_binary(
-            ["bla", "bla-agents"], ["--version"], "Run `npx -y bla-agents@latest` for active counter-REA hardening"
+            ["bla", "bla-agents"],
+            ["--version"],
+            "Run `npx -y bla-agents@latest` for active counter-REA hardening",
+            extra_search_dirs=extra_dirs,
+        ),
+        "capa": _probe_binary(
+            ["capa"],
+            ["--version"],
+            "Built-in capa-style rule engine always available; optionally install mandiant/capa",
+            extra_search_dirs=extra_dirs,
+        ),
+        "diec": _probe_binary(
+            ["diec"],
+            ["--version"],
+            "Built-in toolchain/packer fingerprinter always available; optionally install Detect-It-Easy CLI",
+            extra_search_dirs=extra_dirs,
+        ),
+        "unblob": _probe_binary(
+            ["unblob"],
+            ["--version"],
+            "Optional recursive firmware extractor (onekey-sec/unblob)",
+            extra_search_dirs=extra_dirs,
+        ),
+        "ksc": _probe_binary(
+            ["kaitai-struct-compiler", "ksc"],
+            ["--version"],
+            "Built-in .ksy exporter always available; optionally install Kaitai Struct compiler",
+            extra_search_dirs=extra_dirs,
         ),
     }
 
@@ -177,7 +295,7 @@ def run_doctor() -> dict[str, Any]:
         "external_engines_total": len(engines),
         "engines": engines,
         "notes": [
-            "Zero-dependency builtin parsers (PE/ELF/Mach-O/APK/ASAR/MCU-firmware/Strings/Crypto/Protocol/Exposure/Ledger/Verify) are ALWAYS ready offline.",
+            "Zero-dependency builtin parsers (PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/MCU-firmware/Capabilities/Diff/Strings/Crypto/Protocol/Exposure/Ledger/Verify) are ALWAYS ready offline.",
             "REA base (`morluto/rea`) powers deep decompilation & dynamic runtime workflows when Node/rea-agents is invoked.",
         ],
     }

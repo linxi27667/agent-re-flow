@@ -9,12 +9,18 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
-from agent_re_flow.ledger import EvidenceLedger, verify_claim, verify_rebuild_vectors
-from agent_re_flow.mcp_server import schema_size_bytes, serve_stdio
+from agent_re_flow.ledger import (
+    SUPPORTED_CLAIM_TYPES,
+    EvidenceLedger,
+    verify_claim,
+    verify_rebuild_vectors,
+)
+from agent_re_flow.mcp_server import TOOLS, schema_size_bytes, serve_stdio
 from agent_re_flow.pe_desktop import (
     extract_pe_resources,
     find_pe_string_xrefs,
@@ -46,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="Probe REA base, binutils, and external RE engines honestly.")
 
     # triage
-    t = sub.add_parser("triage", help="Deterministic static triage for PE/ELF/Mach-O/APK/ASAR/PCAP/JS/Firmware.")
+    t = sub.add_parser("triage", help="Deterministic static triage for PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/JS/Firmware.")
     t.add_argument("target")
     t.add_argument("--workspace", help="Record evidence entry in <workspace>/.agent-re/")
 
@@ -59,10 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--pattern", help="Regex filter on extracted strings")
 
     # firmware
-    fw = sub.add_parser("firmware", help="MCU/IoT firmware analysis (Cortex-M, ESP-IDF, HEX/UF2, signatures, entropy).")
+    fw = sub.add_parser("firmware", help="MCU/IoT firmware analysis (Cortex-M, ESP-IDF, HEX/SREC/UF2, RTOS, carving).")
     fw.add_argument("target")
     fw.add_argument("--base", help="Override flash base address (e.g. 0x08000000)")
     fw.add_argument("--export-mcu-hints", help="Write re_hardware_hints.json for agent-mcu-flow")
+    fw.add_argument("--carve-dir", help="Safely carve supported compressed/PEM payloads into directory")
 
     # symbols
     sym = sub.add_parser("symbols", help="List native symbols via local nm/objdump.")
@@ -93,10 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("protocol", help="Infer binary/serial/USB protocol fields & CRC from frames.")
     pr.add_argument("target")
     pr.add_argument("--scaffold-out", help="Write standalone Python protocol dissector")
+    pr.add_argument("--ksy-out", help="Write Kaitai Struct (.ksy) YAML definition")
 
     # exposure
     exp = sub.add_parser("exposure", help="Blue-team anti-RE exposure audit (0-100 score & A-F grade).")
     exp.add_argument("target")
+    exp.add_argument("--sarif-out", help="Export findings as SARIF 2.1.0 JSON")
+    exp.add_argument("--max-exposure", type=int, help="Fail with exit code 2 if exposure_score exceeds threshold")
 
     # pe-xref
     px = sub.add_parser("pe-xref", help="Zero-dep PE32/PE32+ string VA & code xref scanner.")
@@ -114,6 +124,26 @@ def build_parser() -> argparse.ArgumentParser:
     cnt = sub.add_parser("container", help="Fingerprint unknown container blob (magic, entropy, alignment).")
     cnt.add_argument("target")
     cnt.add_argument("--block-size", type=int, default=16)
+
+    # diff
+    df = sub.add_parser("diff", help="Byte-level and structural diff between two artifacts.")
+    df.add_argument("target_a")
+    df.add_argument("target_b")
+    df.add_argument("--max-ranges", type=int, default=40)
+
+    # annotate
+    ann = sub.add_parser("annotate", help="Record a symbol/offset annotation in workspace ledger.")
+    ann.add_argument("target")
+    ann.add_argument("key")
+    ann.add_argument("label")
+    ann.add_argument("--workspace", default=".")
+    ann.add_argument("--note", default="")
+    ann.add_argument("--kind", default="symbol")
+
+    # handoff
+    ho = sub.add_parser("handoff", help="Export compact context-compaction rollover snapshot.")
+    ho.add_argument("--workspace", default=".")
+    ho.add_argument("--out-md", help="Write handoff snapshot Markdown to file")
 
     # rea
     rea_p = sub.add_parser("rea", help="Interact with the morluto/rea base engine & searchable catalog.")
@@ -138,10 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
     # verify
     vf = sub.add_parser("verify", help="Mechanically verify an RE claim against ground truth.")
     vf.add_argument("target")
-    vf.add_argument(
-        "claim_type",
-        choices=["format_is", "has_string", "has_import", "has_crypto", "cortex_m_reset", "protocol_checksum"],
-    )
+    vf.add_argument("claim_type", choices=list(SUPPORTED_CLAIM_TYPES))
     vf.add_argument("expected")
     vf.add_argument("--workspace")
 
@@ -150,14 +177,18 @@ def build_parser() -> argparse.ArgumentParser:
     rb.add_argument("module_path")
     rb.add_argument("func_name")
     rb.add_argument("vectors_path")
+    rb.add_argument("--roundtrip-func", help="Optional inverse function name to verify inv_fn(fn(x)) == x")
+    rb.add_argument("--oracle-cmd", nargs="+", help="Optional live oracle command argv (no shell)")
 
     # report
-    rp = sub.add_parser("report", help="Generate zero-CDN HTML+SVG, Markdown, and JSON RE report.")
+    rp = sub.add_parser("report", help="Generate zero-CDN HTML+SVG, Markdown, JSON report & optional AI workspace pack.")
     rp.add_argument("target")
     rp.add_argument("--out-dir", required=True)
+    rp.add_argument("--workspace", help="Include verified facts/unknowns from <workspace>/.agent-re/")
+    rp.add_argument("--ai-pack", action="store_true", help="Emit grep-friendly IDA-NO-MCP-style AI workspace folder")
 
     # mcp
-    mc = sub.add_parser("mcp", help="Start zero-SDK stdio JSON-RPC 2.0 MCP Server (21 curated tools).")
+    mc = sub.add_parser("mcp", help=f"Start zero-SDK stdio JSON-RPC 2.0 MCP Server ({len(TOOLS)} curated tools).")
     mc.add_argument("--schema-stats", action="store_true", help="Print MCP schema size stats and exit.")
 
     return p
@@ -198,7 +229,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if ns.cmd == "firmware":
         base_int = int(ns.base, 0) if ns.base else None
-        _emit(analyze_firmware(ns.target, base_address=base_int, export_mcu_hints_path=ns.export_mcu_hints))
+        _emit(
+            analyze_firmware(
+                ns.target,
+                base_address=base_int,
+                export_mcu_hints_path=ns.export_mcu_hints,
+                carve_dir=ns.carve_dir,
+            )
+        )
         return 0
 
     if ns.cmd == "symbols":
@@ -227,11 +265,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if ns.cmd == "protocol":
-        _emit(infer_protocol(ns.target, scaffold_out=ns.scaffold_out))
+        _emit(infer_protocol(ns.target, scaffold_out=ns.scaffold_out, ksy_out=ns.ksy_out))
         return 0
 
     if ns.cmd == "exposure":
-        _emit(audit_exposure(ns.target))
+        res = audit_exposure(ns.target, sarif_out=ns.sarif_out)
+        _emit(res)
+        if ns.max_exposure is not None and int(res["exposure_score"]) > ns.max_exposure:
+            return 2
         return 0
 
     if ns.cmd == "pe-xref":
@@ -244,6 +285,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if ns.cmd == "container":
         _emit(inspect_container_blob(ns.target, block_size=ns.block_size))
+        return 0
+
+    if ns.cmd == "diff":
+        _emit(diff_artifacts(ns.target_a, ns.target_b, max_byte_ranges=ns.max_ranges))
+        return 0
+
+    if ns.cmd == "annotate":
+        _emit(
+            EvidenceLedger(ns.workspace).annotate(
+                ns.target,
+                ns.key,
+                ns.label,
+                note=ns.note,
+                kind=ns.kind,
+            )
+        )
+        return 0
+
+    if ns.cmd == "handoff":
+        _emit(EvidenceLedger(ns.workspace).export_handoff(out_md=ns.out_md))
         return 0
 
     if ns.cmd == "rea":
@@ -283,12 +344,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if verdict["status"] == "VERIFIED" else 2
 
     if ns.cmd == "rebuild-check":
-        res = verify_rebuild_vectors(ns.module_path, ns.func_name, ns.vectors_path)
+        res = verify_rebuild_vectors(
+            ns.module_path,
+            ns.func_name,
+            ns.vectors_path,
+            roundtrip_func=ns.roundtrip_func,
+            oracle_cmd=ns.oracle_cmd,
+        )
         _emit(res)
         return 0 if res["all_passed"] else 2
 
     if ns.cmd == "report":
-        _emit(generate_investigation_report(ns.target, ns.out_dir))
+        _emit(
+            generate_investigation_report(
+                ns.target,
+                ns.out_dir,
+                workspace=ns.workspace,
+                ai_pack=ns.ai_pack,
+            )
+        )
         return 0
 
     if ns.cmd == "mcp":
@@ -296,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
             sz = schema_size_bytes()
             _emit(
                 {
-                    "tool_count": 21,
+                    "tool_count": len(TOOLS),
                     "schema_bytes": sz,
                     "schema_kb": round(sz / 1024, 2),
                     "comparison_vs_raw_rea_kb": 1874.0,
