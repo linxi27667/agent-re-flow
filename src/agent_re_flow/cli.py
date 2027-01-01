@@ -9,6 +9,13 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.decompiler_bridge import (
+    SUPPORTED_BACKENDS,
+    SUPPORTED_DECOMPILER_ACTIONS,
+    SUPPORTED_HOOK_TEMPLATES,
+    generate_hook_template,
+    query_decompiler,
+)
 from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
@@ -85,6 +92,35 @@ def build_parser() -> argparse.ArgumentParser:
     da.add_argument("--stop")
     da.add_argument("--arch")
     da.add_argument("--max-lines", type=int, default=160)
+
+    # decompile
+    dc = sub.add_parser(
+        "decompile",
+        help="Unified token-budgeted read-only decompiler/disasm bridge (Ghidra/Rizin/objdump + offline fixtures).",
+    )
+    dc.add_argument("target", nargs="?", help="Target binary path (optional when --action status or --offline-input)")
+    dc.add_argument("--action", default="status", choices=list(SUPPORTED_DECOMPILER_ACTIONS))
+    dc.add_argument("--backend", default="auto", choices=list(SUPPORTED_BACKENDS))
+    dc.add_argument("--symbol", help="Symbol or filter substring")
+    dc.add_argument("--address", help="Optional seek address (e.g. 0x1000)")
+    dc.add_argument("--max-items", type=int, default=80)
+    dc.add_argument("--max-lines", type=int, default=120)
+    dc.add_argument("--offline-input", help="Pre-captured Rizin JSON, Ghidra JSON, or objdump text fixture")
+    dc.add_argument("--timeout", type=float, default=45.0)
+
+    # hook-template
+    hk = sub.add_parser(
+        "hook-template",
+        help="Generate strictly read-only authorized Frida diagnostic/protocol-logging hook template.",
+    )
+    hk.add_argument("template_kind", choices=list(SUPPORTED_HOOK_TEMPLATES))
+    hk.add_argument("--module", dest="module_name", help="Target module or class name")
+    hk.add_argument("--symbol", dest="target_symbol", help="Target exported function or method name")
+    hk.add_argument("--offset", help="Optional hex offset inside module (for native_trace)")
+    hk.add_argument("--arg-count", type=int, default=4)
+    hk.add_argument("--max-bytes", type=int, default=128)
+    hk.add_argument("--max-items", type=int, default=100)
+    hk.add_argument("--out", dest="out_path", help="Optional output file path for generated .js script")
 
     # web
     wb = sub.add_parser("web", help="Analyze JS bundle, directory, or Electron .asar archive.")
@@ -252,6 +288,36 @@ def main(argv: list[str] | None = None) -> int:
                 stop_address=ns.stop,
                 arch=ns.arch,
                 max_lines=ns.max_lines,
+            )
+        )
+        return 0
+
+    if ns.cmd == "decompile":
+        res = query_decompiler(
+            ns.target,
+            action=ns.action,
+            backend=ns.backend,
+            symbol=ns.symbol,
+            address=ns.address,
+            max_items=ns.max_items,
+            max_lines=ns.max_lines,
+            offline_input=ns.offline_input,
+            timeout_sec=ns.timeout,
+        )
+        _emit(res)
+        return 0 if res.get("ok") else 1
+
+    if ns.cmd == "hook-template":
+        _emit(
+            generate_hook_template(
+                ns.template_kind,
+                module_name=ns.module_name,
+                target_symbol=ns.target_symbol,
+                offset=ns.offset,
+                arg_count=ns.arg_count,
+                max_bytes=ns.max_bytes,
+                max_items=ns.max_items,
+                out_path=ns.out_path,
             )
         )
         return 0

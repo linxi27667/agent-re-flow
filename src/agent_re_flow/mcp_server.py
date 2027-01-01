@@ -1,4 +1,4 @@
-"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 23 curated low-token RE tools.
+"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 25 curated low-token RE tools.
 
 Designed as a thin, progressive-disclosure shell (<12 KB schema vs raw REA's ~1.83 MB)
 on top of morluto/rea + zero-dependency deterministic engines.
@@ -12,6 +12,13 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.decompiler_bridge import (
+    SUPPORTED_BACKENDS,
+    SUPPORTED_DECOMPILER_ACTIONS,
+    SUPPORTED_HOOK_TEMPLATES,
+    generate_hook_template,
+    query_decompiler,
+)
 from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
@@ -328,6 +335,39 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "decompile_query",
+        "description": "Token-budgeted read-only decompiler/disasm bridge (Ghidra/Rizin/objdump + offline JSON/text fixtures).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "action": {"type": "string", "enum": list(SUPPORTED_DECOMPILER_ACTIONS), "default": "status"},
+                "backend": {"type": "string", "enum": list(SUPPORTED_BACKENDS), "default": "auto"},
+                "symbol": {"type": "string"},
+                "address": {"type": "string"},
+                "max_items": {"type": "integer", "default": 80},
+                "max_lines": {"type": "integer", "default": 120},
+                "offline_input": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "generate_hook_template",
+        "description": "Generate strictly read-only authorized Frida diagnostic/protocol-logging hook template.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_kind": {"type": "string", "enum": list(SUPPORTED_HOOK_TEMPLATES), "default": "native_trace"},
+                "module_name": {"type": "string"},
+                "target_symbol": {"type": "string"},
+                "offset": {"type": "string"},
+                "arg_count": {"type": "integer", "default": 4},
+                "max_bytes": {"type": "integer", "default": 128},
+                "out_path": {"type": "string"},
+            },
+        },
+    },
 ]
 
 
@@ -502,6 +542,29 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 next_action=str(args.get("target", "")),
             )
         return ledger.export_handoff(out_md=args.get("out_md"))
+
+    if name == "decompile_query":
+        return query_decompiler(
+            args.get("target"),
+            action=str(args.get("action", "status")),
+            backend=str(args.get("backend", "auto")),
+            symbol=args.get("symbol"),
+            address=args.get("address"),
+            max_items=int(args.get("max_items", 80)),
+            max_lines=int(args.get("max_lines", 120)),
+            offline_input=args.get("offline_input"),
+        )
+
+    if name == "generate_hook_template":
+        return generate_hook_template(
+            str(args.get("template_kind", "native_trace")),
+            module_name=args.get("module_name"),
+            target_symbol=args.get("target_symbol"),
+            offset=args.get("offset"),
+            arg_count=int(args.get("arg_count", 4)),
+            max_bytes=int(args.get("max_bytes", 128)),
+            out_path=args.get("out_path"),
+        )
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

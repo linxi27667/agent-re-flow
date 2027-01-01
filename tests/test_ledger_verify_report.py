@@ -123,12 +123,15 @@ def test_zero_cdn_html_svg_and_markdown_report(pe64_path: Path, tmp_path: Path) 
     html_txt = html_p.read_text(encoding="utf-8")
     assert "<svg" in html_txt
     assert "Toolchains &amp; Packers" in html_txt
-    assert "Detected Capabilities" in html_txt
+    assert "Behavioral Capability Matrix" in html_txt
     assert "Verified Ledger Facts" in html_txt
-    # Zero CDN guarantee: no external script/stylesheet/CDN URLs (ignoring XML svg namespace)
+    assert 'id="dossier-search"' in html_txt
+    assert "<details" in html_txt
+    # Zero CDN guarantee: no external URLs, stylesheets, or remote scripts (ignoring XML svg namespace)
     stripped_ns = html_txt.replace('xmlns="http://www.w3.org/2000/svg"', "")
     assert "http://" not in stripped_ns and "https://" not in stripped_ns
-    assert "<script" not in html_txt.lower()
+    assert "<script src=" not in html_txt.lower()
+    assert 'rel="stylesheet"' not in html_txt.lower()
     assert "Explicit Unknowns" in html_txt
 
     pack_dir = Path(res["ai_pack_dir"])

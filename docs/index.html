@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>agent-re-flow v0.3.0 — AI-Native Reverse Engineering CLI &amp; Low-Token MCP Platform</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-alt: #1e293b;
+    --border: #263449;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --indigo: #818cf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    background: radial-gradient(circle at top center, #13203d 0%, var(--bg) 52%);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 36px 20px 64px; }
+  .hero {
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(30,41,59,0.72), rgba(17,24,39,0.92));
+    border-radius: 16px;
+    padding: 32px 28px;
+    margin-bottom: 24px;
+  }
+  .eyebrow {
+    display: inline-block;
+    font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: var(--green);
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 38px); letter-spacing: -0.02em; color: #f8fafc; }
+  .lead { margin: 0 0 20px; font-size: 15.5px; color: #cbd5e1; max-width: 820px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
+  .btn {
+    display: inline-block;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: #f8fafc;
+  }
+  .btn.primary { background: #2563eb; border-color: #3b82f6; }
+  .btn:hover { text-decoration: none; filter: brightness(1.08); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .kpi { background: rgba(11, 17, 32, 0.7); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .kpi .val { font-size: 20px; font-weight: 800; margin-top: 3px; font-family: ui-monospace, monospace; color: #f8fafc; }
+  .kpi .sub { font-size: 11.5px; color: var(--muted); }
+  .section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px 26px;
+    margin-bottom: 20px;
+  }
+  h2 { margin: 0 0 14px; font-size: 18px; color: #f8fafc; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+  .card { background: rgba(30, 41, 59, 0.45); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 14.5px; color: var(--accent); }
+  .card p { margin: 0; font-size: 13px; color: #cbd5e1; }
+  pre {
+    background: #060b16;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: #e2e8f0;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    background: rgba(148, 163, 184, 0.14);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 12.5px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: rgba(30, 41, 59, 0.35); }
+  footer { text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <span class="eyebrow">v0.3.0 · ZERO RUNTIME DEPS · PYTHON 3.11+ STDLIB</span>
+    <h1>agent-re-flow</h1>
+    <p class="lead">
+      AI-Native Reverse Engineering CLI &amp; Low-Token MCP Platform built on <strong>morluto/rea</strong>.
+      Deterministic offline parsers for PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/HEX/SREC/UF2, unified read-only
+      Ghidra/Rizin/objdump/Frida bridge, blue-team SARIF 2.1.0 auditing, and zero-CDN interactive HTML+SVG dossiers.
+    </p>
+    <div class="cta-row">
+      <a class="btn primary" href="https://github.com/linxi27667/agent-re-flow">View on GitHub</a>
+      <a class="btn" href="https://github.com/linxi27667/agent-re-flow/releases/tag/v0.3.0">Release v0.3.0</a>
+      <a class="btn" href="https://github.com/linxi27667/agent-re-flow/blob/main/docs/DESKTOP_AND_CONTAINER_RE_PLAYBOOK.md">Desktop &amp; Container Playbook</a>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="lbl">MCP Tool Surface</div><div class="val">25 Tools</div><div class="sub">9,715 B (9.49 KB) schema</div></div>
+      <div class="kpi"><div class="lbl">Schema Reduction</div><div class="val">~197&times;</div><div class="sub">vs raw REA 1.83 MB schema</div></div>
+      <div class="kpi"><div class="lbl">Runtime Dependencies</div><div class="val">0</div><div class="sub">100% Python 3.11+ stdlib</div></div>
+      <div class="kpi"><div class="lbl">Verification Engine</div><div class="val">11 Claims</div><div class="sub">+ round-trip / oracle parity</div></div>
+    </div>
+  </header>
+
+  <section class="section">
+    <h2>Architecture: Progressive-Disclosure Pipeline</h2>
+    <svg viewBox="0 0 980 185" width="100%" height="185" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="agent-re-flow Architecture">
+      <rect width="980" height="185" rx="10" fill="#060b16" stroke="#263449"/>
+      <g font-family="ui-monospace,monospace" font-size="11.5">
+        <rect x="20" y="34" width="170" height="112" rx="8" fill="#172554" stroke="#3b82f6"/>
+        <text x="105" y="60" text-anchor="middle" fill="#93c5fd" font-weight="700">1. Static Core</text>
+        <text x="105" y="82" text-anchor="middle" fill="#e2e8f0">PE / ELF / WASM</text>
+        <text x="105" y="100" text-anchor="middle" fill="#e2e8f0">HEX / SREC / UF2</text>
+        <text x="105" y="118" text-anchor="middle" fill="#e2e8f0">ASAR / PCAPNG</text>
+        <text x="105" y="136" text-anchor="middle" fill="#94a3b8">capa + DIE + diff</text>
+
+        <line x1="190" y1="90" x2="222" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="222,85 232,90 222,95" fill="#38bdf8"/>
+
+        <rect x="234" y="34" width="190" height="112" rx="8" fill="#1e1b4b" stroke="#818cf8"/>
+        <text x="329" y="60" text-anchor="middle" fill="#c7d2fe" font-weight="700">2. Decompiler Bridge</text>
+        <text x="329" y="82" text-anchor="middle" fill="#e2e8f0">Ghidra / Rizin / objdump</text>
+        <text x="329" y="100" text-anchor="middle" fill="#e2e8f0">Offline JSON/ASM Parsers</text>
+        <text x="329" y="118" text-anchor="middle" fill="#e2e8f0">Read-Only Frida Templates</text>
+        <text x="329" y="136" text-anchor="middle" fill="#94a3b8">morluto/rea on demand</text>
+
+        <line x1="424" y1="90" x2="456" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="456,85 466,90 456,95" fill="#38bdf8"/>
+
+        <rect x="468" y="34" width="210" height="112" rx="8" fill="#064e3b" stroke="#34d399"/>
+        <text x="573" y="60" text-anchor="middle" fill="#a7f3d0" font-weight="700">3. Evidence &amp; Verify</text>
+        <text x="573" y="82" text-anchor="middle" fill="#e2e8f0">.agent-re/ Knowledge Graph</text>
+        <text x="573" y="100" text-anchor="middle" fill="#e2e8f0">11 Mechanical Claim Checks</text>
+        <text x="573" y="118" text-anchor="middle" fill="#e2e8f0">Rebuild + Round-Trip Oracle</text>
+        <text x="573" y="136" text-anchor="middle" fill="#94a3b8">Compaction-Safe Handoff</text>
+
+        <line x1="678" y1="90" x2="710" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="710,85 720,90 710,95" fill="#38bdf8"/>
+
+        <rect x="722" y="34" width="238" height="112" rx="8" fill="#451a03" stroke="#f59e0b"/>
+        <text x="841" y="60" text-anchor="middle" fill="#fde68a" font-weight="700">4. Defense &amp; Deliverables</text>
+        <text x="841" y="82" text-anchor="middle" fill="#e2e8f0">Zero-CDN HTML+SVG Dossier</text>
+        <text x="841" y="100" text-anchor="middle" fill="#e2e8f0">SARIF 2.1.0 &amp; CI Exposure Gate</text>
+        <text x="841" y="118" text-anchor="middle" fill="#e2e8f0">IDA-NO-MCP --ai-pack</text>
+        <text x="841" y="136" text-anchor="middle" fill="#94a3b8">Kaitai .ksy &amp; MCU Hints JSON</text>
+      </g>
+    </svg>
+  </section>
+
+  <section class="section">
+    <h2>Core Capabilities in v0.3.0</h2>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Unified Decompiler &amp; Frida Bridge</h3>
+        <p>Honest probing across Ghidra, Rizin/r2, objdump/llvm-objdump &amp; Frida; token-budgeted read-only queries, deterministic offline JSON/text parsers, and passive diagnostic hook templates.</p>
+      </div>
+      <div class="card">
+        <h3>Zero-CDN Interactive HTML+SVG Dossier</h3>
+        <p>Self-contained single-file dossier with SVG memory maps, Shannon entropy sparklines, toolchain pills, capa capability matrix, protocol CRC diagrams, exposure arc gauge &amp; filterable knowledge graph.</p>
+      </div>
+      <div class="card">
+        <h3>MCU Firmware &amp; Wire Protocol Inference</h3>
+        <p>Intel HEX, S-Record &amp; UF2 decoding, Cortex-M vectors, ESP-IDF partitions, RTOS hints, bomb-protected carving, PCAPNG/USBPcap parsing, 20 CRCs, LOO labeled fits &amp; Kaitai <code>.ksy</code> export.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Quick Start</h2>
+    <pre>uv sync --extra dev
+uv run agent-re doctor
+uv run agent-re decompile --action status
+uv run agent-re triage target.exe --workspace ./case01
+uv run agent-re hook-template buffer_logger --module kernel32.dll --symbol WriteFile --out trace.js
+uv run agent-re exposure ./release_dir --sarif-out exposure.sarif --max-exposure 40
+uv run agent-re report target.exe --out-dir ./re_report --workspace ./case01 --ai-pack
+uv run agent-re mcp --schema-stats   # 25 tools · 9,715 bytes (9.49 KB)</pre>
+  </section>
+
+  <section class="section">
+    <h2>Curated 25-Tool MCP Surface</h2>
+    <table>
+      <thead><tr><th>Domain</th><th>Tools</th></tr></thead>
+      <tbody>
+        <tr><td>Readiness &amp; Static Triage</td><td><code>doctor</code>, <code>triage_artifact</code>, <code>inspect_container</code>, <code>extract_strings</code>, <code>list_symbols</code>, <code>disassemble_binary</code></td></tr>
+        <tr><td>Decompiler &amp; Read-Only Dynamic</td><td><code>decompile_query</code>, <code>generate_hook_template</code></td></tr>
+        <tr><td>Desktop PE &amp; Diffing</td><td><code>pe_string_xrefs</code>, <code>extract_pe_resources</code>, <code>diff_artifacts</code></td></tr>
+        <tr><td>Firmware, Protocol &amp; Web</td><td><code>analyze_firmware</code>, <code>infer_protocol</code>, <code>analyze_web_electron</code>, <code>extract_asar</code></td></tr>
+        <tr><td>REA Base Bridge</td><td><code>rea_status</code>, <code>rea_search_tools</code>, <code>rea_run</code></td></tr>
+        <tr><td>Evidence, Verification &amp; Defense</td><td><code>evidence_list</code>, <code>evidence_record</code>, <code>verify_claim</code>, <code>verify_rebuild</code>, <code>workspace_handoff</code>, <code>audit_exposure</code>, <code>generate_report</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    MIT License · Authorized interoperability, embedded firmware recovery, security research &amp; defensive hardening only.
+  </footer>
+</div>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 Resolves REA execution strategy honestly:
   1. Installed `rea` / `rea-agents` binary in PATH
-  2. Built local checkout (e.g. C:\\LinxiProjects\\Others\\rea\\scripts\\rea.mjs + dist/)
+  2. Built local checkout (e.g. $AGENT_RE_REA_DIR/scripts/rea.mjs + dist/)
   3. On-demand `npx -y rea-agents@latest` when Node/npx is available
 """
 

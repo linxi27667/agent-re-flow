@@ -130,8 +130,6 @@ def detect_local_rea_repo() -> Path | None:
     home = Path.home()
     candidates.extend(
         [
-            Path(r"C:\LinxiProjects\Others\rea"),
-            Path(r"C:\JensonLiu\Project\Gitproject\Others\rea"),
             home / "rea",
             home / "projects" / "rea",
             Path.cwd().parent / "rea",

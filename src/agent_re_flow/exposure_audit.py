@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
 from agent_re_flow.firmware import analyze_firmware
 from agent_re_flow.strings_crypto import extract_strings_and_iocs
@@ -117,7 +118,7 @@ def export_exposure_sarif(audit_result: dict[str, Any], out_path: str | Path) ->
                     "driver": {
                         "name": "agent-re-flow",
                         "fullName": "agent-re-flow Blue-Team Anti-RE Exposure Auditor",
-                        "version": "0.2.0",
+                        "version": __version__,
                         "informationUri": "https://github.com/linxi27667/agent-re-flow",
                         "rules": list(rules_seen.values()),
                     }

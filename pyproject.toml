@@ -1,6 +1,6 @@
 [project]
 name = "agent-re-flow"
-version = "0.2.0"
+version = "0.3.0"
 description = "AI-Native Reverse Engineering CLI & MCP platform built on REA (morluto/rea): curated low-token MCP bridge, deterministic PE/ELF/Mach-O/APK/ASAR/MCU-firmware analyzers, wire/USB protocol inference, blue-team exposure auditing, and evidence-first claim & rebuild verification."
 readme = "README.md"
 license = { text = "MIT" }
