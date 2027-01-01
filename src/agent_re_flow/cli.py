@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.bus_cluster import cluster_bus_frames
 from agent_re_flow.decompiler_bridge import (
     SUPPORTED_BACKENDS,
     SUPPORTED_DECOMPILER_ACTIONS,
@@ -23,6 +24,7 @@ from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
 from agent_re_flow.firmware_mmio import SUPPORTED_MCU_PROFILES, analyze_firmware_mmio
+from agent_re_flow.fw_diff import diff_firmware_images
 from agent_re_flow.ledger import (
     SUPPORTED_CLAIM_TYPES,
     EvidenceLedger,
@@ -194,6 +196,31 @@ def build_parser() -> argparse.ArgumentParser:
     df.add_argument("target_a")
     df.add_argument("target_b")
     df.add_argument("--max-ranges", type=int, default=40)
+
+    # fw-diff
+    fwd = sub.add_parser(
+        "fw-diff",
+        help="Structured dual-version firmware diff (.bin/.hex/.srec/.uf2/.elf): block heatmap, entropy shifts, strings/constants, vector table & HTML+SVG archive.",
+    )
+    fwd.add_argument("firmware_a", help="Baseline firmware image (.bin/.hex/.srec/.uf2/.elf)")
+    fwd.add_argument("firmware_b", help="Updated firmware image (.bin/.hex/.srec/.uf2/.elf)")
+    fwd.add_argument("--block-size", type=int, help="Optional explicit chunk size in bytes")
+    fwd.add_argument("--max-blocks", type=int, default=128)
+    fwd.add_argument("--entropy-threshold", type=float, default=0.75)
+    fwd.add_argument("--base", help="Optional flash base address override (e.g. 0x08000000)")
+    fwd.add_argument("--out-html", help="Write zero-CDN single-file offline HTML+SVG firmware diff archive")
+    fwd.add_argument("--workspace", help="Record firmware diff evidence into <workspace>/.agent-re/")
+
+    # bus-cluster
+    bc = sub.add_parser(
+        "bus-cluster",
+        help="Cluster serial/Modbus/custom binary/CAN bus frames by header, length & CRC tail and infer candidate parsers.",
+    )
+    bc.add_argument("target", help="Bus capture file (hex dump, candump, JSON/JSONL, PCAP/PCAPNG)")
+    bc.add_argument("--min-cluster-size", type=int, default=1)
+    bc.add_argument("--out-html", help="Write zero-CDN offline HTML+SVG bus cluster dossier")
+    bc.add_argument("--out-ksy-dir", help="Write per-cluster candidate Kaitai Struct (.ksy) files to directory")
+    bc.add_argument("--workspace", help="Record bus clustering evidence into <workspace>/.agent-re/")
 
     # annotate
     ann = sub.add_parser("annotate", help="Record a symbol/offset annotation in workspace ledger.")
@@ -424,6 +451,46 @@ def main(argv: list[str] | None = None) -> int:
 
     if ns.cmd == "diff":
         _emit(diff_artifacts(ns.target_a, ns.target_b, max_byte_ranges=ns.max_ranges))
+        return 0
+
+    if ns.cmd == "fw-diff":
+        base_int = int(ns.base, 0) if ns.base else None
+        res = diff_firmware_images(
+            ns.firmware_a,
+            ns.firmware_b,
+            block_size=ns.block_size,
+            max_blocks=ns.max_blocks,
+            entropy_threshold=ns.entropy_threshold,
+            base_address=base_int,
+            out_html=ns.out_html,
+        )
+        if ns.workspace:
+            ev = EvidenceLedger(ns.workspace).record(
+                tool="fw-diff",
+                target=f"{res['firmware_a']['name']} -> {res['firmware_b']['name']}",
+                backend="builtin_fw_diff",
+                data=res["summary"],
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        _emit(res)
+        return 0
+
+    if ns.cmd == "bus-cluster":
+        res = cluster_bus_frames(
+            ns.target,
+            min_cluster_size=ns.min_cluster_size,
+            out_html=ns.out_html,
+            out_ksy_dir=ns.out_ksy_dir,
+        )
+        if ns.workspace:
+            ev = EvidenceLedger(ns.workspace).record(
+                tool="bus-cluster",
+                target=res["target"],
+                backend="builtin_bus_cluster",
+                data={"total_frames": res["total_frames"], "cluster_count": res["cluster_count"]},
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        _emit(res)
         return 0
 
     if ns.cmd == "annotate":

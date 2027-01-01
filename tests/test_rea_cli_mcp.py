@@ -35,7 +35,7 @@ def test_doctor_and_rea_bridge_honesty() -> None:
 
 
 def test_mcp_server_27_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_path: Path) -> None:
-    assert len(TOOLS) == 27
+    assert len(TOOLS) == 29
     sz = schema_size_bytes()
     # Hard token-budget assertion: < 12 KB (12,288 B) vs raw REA's 1.83 MB!
     assert sz < 12_288, f"MCP schema bloated to {sz} bytes!"
@@ -45,7 +45,7 @@ def test_mcp_server_27_tools_low_token_schema_and_dispatch(pe64_path: Path, tmp_
     assert init_resp["result"]["serverInfo"]["version"] == "0.4.0"
 
     list_resp = handle_rpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-    assert list_resp and len(list_resp["result"]["tools"]) == 27
+    assert list_resp and len(list_resp["result"]["tools"]) == 29
 
     call_resp = handle_rpc_request(
         {
@@ -158,6 +158,6 @@ def test_cli_end_to_end_and_stdio_mcp_roundtrip(pe64_path: Path) -> None:
     assert mcp_proc.returncode == 0, mcp_proc.stderr
     resps = [json.loads(ln) for ln in mcp_proc.stdout.strip().splitlines()]
     assert len(resps) == 3
-    assert len(resps[1]["result"]["tools"]) == 27
+    assert len(resps[1]["result"]["tools"]) == 29
     call_data = json.loads(resps[2]["result"]["content"][0]["text"])
     assert call_data["matched_count"] >= 2

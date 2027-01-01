@@ -560,7 +560,7 @@ def test_v040_ledger_claims_html_dossier_cli_and_mcp(tmp_path: Path) -> None:
     assert cli_deob["evidence_id"].startswith("EV-")
 
     # 4. MCP Server: 27 tools & strict < 12 KB schema ceiling
-    assert len(TOOLS) == 27
+    assert len(TOOLS) == 29
     sz = schema_size_bytes()
     assert sz < 12_288, f"MCP schema exceeded 12 KB budget: {sz} bytes"
 

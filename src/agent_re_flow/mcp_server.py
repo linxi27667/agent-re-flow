@@ -1,4 +1,4 @@
-"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 27 curated low-token RE tools.
+"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 29 curated low-token RE tools.
 
 Designed as a thin, progressive-disclosure shell (<12 KB schema vs raw REA's ~1.83 MB)
 on top of morluto/rea + zero-dependency deterministic engines.
@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.bus_cluster import cluster_bus_frames
 from agent_re_flow.decompiler_bridge import (
     SUPPORTED_BACKENDS,
     SUPPORTED_DECOMPILER_ACTIONS,
@@ -26,6 +27,7 @@ from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
 from agent_re_flow.firmware_mmio import SUPPORTED_MCU_PROFILES, analyze_firmware_mmio
+from agent_re_flow.fw_diff import diff_firmware_images
 from agent_re_flow.ledger import (
     SUPPORTED_CLAIM_TYPES,
     EvidenceLedger,
@@ -402,6 +404,34 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["target"],
         },
     },
+    {
+        "name": "fw_diff",
+        "description": "Dual-version firmware diff (.bin/.hex/.srec/.uf2/.elf): block heatmap, entropy shifts, strings/constants, vectors & HTML+SVG.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "firmware_a": {"type": "string"},
+                "firmware_b": {"type": "string"},
+                "block_size": {"type": "integer"},
+                "out_html": {"type": "string"},
+            },
+            "required": ["firmware_a", "firmware_b"],
+        },
+    },
+    {
+        "name": "bus_cluster",
+        "description": "Cluster serial/Modbus/binary/CAN bus frames by header, length & CRC tail; classify const/counter/payload & emit parsers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "min_cluster_size": {"type": "integer", "default": 1},
+                "out_html": {"type": "string"},
+                "out_ksy_dir": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+    },
 ]
 
 
@@ -637,6 +667,22 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
             res["evidence_id"] = ev["evidence_id"]
         return res
+
+    if name == "fw_diff":
+        return diff_firmware_images(
+            args["firmware_a"],
+            args["firmware_b"],
+            block_size=int(args["block_size"]) if args.get("block_size") else None,
+            out_html=args.get("out_html"),
+        )
+
+    if name == "bus_cluster":
+        return cluster_bus_frames(
+            args["target"],
+            min_cluster_size=int(args.get("min_cluster_size", 1)),
+            out_html=args.get("out_html"),
+            out_ksy_dir=args.get("out_ksy_dir"),
+        )
 
     raise KeyError(f"Unknown MCP tool: {name}")
 
