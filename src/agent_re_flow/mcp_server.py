@@ -1,4 +1,4 @@
-"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 25 curated low-token RE tools.
+"""Zero-SDK stdio JSON-RPC 2.0 MCP Server exposing 27 curated low-token RE tools.
 
 Designed as a thin, progressive-disclosure shell (<12 KB schema vs raw REA's ~1.83 MB)
 on top of morluto/rea + zero-dependency deterministic engines.
@@ -19,11 +19,13 @@ from agent_re_flow.decompiler_bridge import (
     generate_hook_template,
     query_decompiler,
 )
+from agent_re_flow.deobfuscate import deobfuscate_artifact
 from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
+from agent_re_flow.firmware_mmio import SUPPORTED_MCU_PROFILES, analyze_firmware_mmio
 from agent_re_flow.ledger import (
     SUPPORTED_CLAIM_TYPES,
     EvidenceLedger,
@@ -228,7 +230,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "verify_claim",
-        "description": "Mechanically verify an RE claim against deterministic ground truth (11 claim types); returns VERIFIED/REFUTED/UNVERIFIED.",
+        "description": "Mechanically verify an RE claim against ground truth (13 claim types); returns VERIFIED/REFUTED/UNVERIFIED.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -366,6 +368,38 @@ TOOLS: list[dict[str, Any]] = [
                 "max_bytes": {"type": "integer", "default": 128},
                 "out_path": {"type": "string"},
             },
+        },
+    },
+    {
+        "name": "firmware_mmio",
+        "description": "Cross-reference Cortex-M/ESP32 MMIO peripherals, registers & bitfields (built-in maps + CMSIS-SVD XML); export mcu-hints.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "mcu": {"type": "string", "enum": list(SUPPORTED_MCU_PROFILES), "default": "auto"},
+                "svd_path": {"type": "string"},
+                "base_address": {"type": "string"},
+                "export_mcu_hints_path": {"type": "string"},
+                "workspace": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+    },
+    {
+        "name": "deobfuscate_artifact",
+        "description": "Unmask single/rolling XOR, x86/Thumb stack strings, Base64/Hex/Zlib/Gzip payloads & extended crypto/CRC tables.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "cribs": {"type": "array", "items": {"type": "string"}},
+                "xor_key_hex": {"type": "string"},
+                "max_hits": {"type": "integer", "default": 60},
+                "extract_dir": {"type": "string"},
+                "workspace": {"type": "string"},
+            },
+            "required": ["target"],
         },
     },
 ]
@@ -565,6 +599,44 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             max_bytes=int(args.get("max_bytes", 128)),
             out_path=args.get("out_path"),
         )
+
+    if name == "firmware_mmio":
+        base_raw = args.get("base_address")
+        base_int = int(base_raw, 0) if isinstance(base_raw, str) and base_raw.strip() else None
+        res = analyze_firmware_mmio(
+            args["target"],
+            mcu=str(args.get("mcu", "auto")),
+            svd_path=args.get("svd_path"),
+            base_address=base_int,
+            export_mcu_hints_path=args.get("export_mcu_hints_path"),
+        )
+        if args.get("workspace"):
+            ev = EvidenceLedger(args["workspace"]).record(
+                tool="firmware_mmio",
+                target=res["target"],
+                backend=f"builtin_mmio({res['mcu_profile']})",
+                data=res,
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        return res
+
+    if name == "deobfuscate_artifact":
+        res = deobfuscate_artifact(
+            args["target"],
+            cribs=list(args["cribs"]) if args.get("cribs") else None,
+            xor_key_hex=args.get("xor_key_hex"),
+            max_hits=int(args.get("max_hits", 60)),
+            extract_dir=args.get("extract_dir"),
+        )
+        if args.get("workspace"):
+            ev = EvidenceLedger(args["workspace"]).record(
+                tool="deobfuscate_artifact",
+                target=res["target"],
+                backend="builtin_deobfuscate",
+                data=res,
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        return res
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

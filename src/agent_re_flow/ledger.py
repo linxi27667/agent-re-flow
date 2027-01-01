@@ -34,6 +34,8 @@ SUPPORTED_CLAIM_TYPES: tuple[str, ...] = (
     "exposure_max_score",
     "cortex_m_reset",
     "protocol_checksum",
+    "touches_peripheral",
+    "has_obfuscated_string",
 )
 
 
@@ -302,18 +304,20 @@ def verify_claim(
 ) -> dict[str, Any]:
     """Mechanically verify a proposed RE claim against deterministic ground-truth tools.
 
-    Supported claim_types (11):
+    Supported claim_types (13):
       - `format_is`: e.g. expected="pe" | "elf" | "asar" | "apk" | "wasm" | "pcapng"
       - `has_string`: exact/substring match in ASCII/UTF-16LE strings
       - `has_import`: imported function or DLL name in PE binary
       - `has_export`: exported function/symbol name (PE export table or ELF nm/objdump)
-      - `has_crypto`: crypto constant family name (e.g. "AES_SBOX", "SHA256_K_LE")
+      - `has_crypto`: crypto/CRC constant family name (e.g. "AES_SBOX", "SM4_SBOX", "CRC16_MODBUS")
       - `has_bytes`: "<hex>" anywhere in file OR "<offset>:<hex>" at exact file offset
       - `pe_rsrc_id`: integer Win32 RT_MENU/RT_DIALOG/RT_STRING command/control ID (dec or 0x hex)
       - `has_capability`: capability id/substring from deterministic capa-style engine
       - `exposure_max_score`: integer ceiling; VERIFIED iff audit exposure_score <= expected
       - `cortex_m_reset`: expected hex Reset_Handler address in Cortex-M firmware
       - `protocol_checksum`: expected checksum algorithm (e.g. "crc16_modbus_le")
+      - `touches_peripheral`: MCU peripheral name (optionally `PERIPH:REG`, e.g. "USART1" or "USART1:CR1")
+      - `has_obfuscated_string`: substring present in XOR/stack-string/Base64/Hex/Zlib/Gzip unmasked output
     """
     p = Path(target).resolve()
     ct = claim_type.strip().lower()
@@ -382,8 +386,9 @@ def verify_claim(
                 reason = f"Matched {len(syms)} symbols via {sym_res['backend_used']}." if syms else f"Symbol/export {exp!r} not found."
 
     elif ct == "has_crypto":
-        res = extract_strings_and_iocs(p, min_length=6, max_strings=10, include_crypto=True)
-        hits = [c for c in res.get("crypto_constants", []) if exp.lower() in c["algorithm"].lower()]
+        from agent_re_flow.deobfuscate import scan_crypto_artifacts
+
+        hits = [c for c in scan_crypto_artifacts(p.read_bytes()) if exp.lower() in c["algorithm"].lower()]
         status = "VERIFIED" if hits else "REFUTED"
         proof = hits
         reason = f"Matched crypto signatures: {[h['algorithm'] for h in hits]}" if hits else f"Crypto constant {exp!r} not present."
@@ -485,6 +490,65 @@ def verify_claim(
             status = "VERIFIED" if exp.lower() in actual.lower() else "REFUTED"
             proof = best
             reason = f"Best checksum={actual} ({best['match_rate']*100:.1f}% match)."
+
+    elif ct == "touches_peripheral":
+        from agent_re_flow.firmware_mmio import analyze_firmware_mmio
+
+        want_periph, _, want_reg = exp.partition(":")
+        want_periph = want_periph.strip().upper()
+        want_reg = want_reg.strip().upper()
+        mmio = analyze_firmware_mmio(p)
+        matched_periphs = [
+            per for per in mmio.get("peripherals", []) if per["name"].upper() == want_periph
+        ]
+        if matched_periphs and want_reg:
+            reg_hits = [
+                r
+                for per in matched_periphs
+                for r in per.get("registers", [])
+                if r["name"].upper() == want_reg
+            ]
+            status = "VERIFIED" if reg_hits else "REFUTED"
+            proof = {"mcu_profile": mmio["mcu_profile"], "peripheral": matched_periphs[0]["name"], "registers": reg_hits}
+            reason = (
+                f"Verified {want_periph}:{want_reg} access under profile {mmio['mcu_profile']}."
+                if reg_hits
+                else f"Peripheral {want_periph} touched, but register {want_reg} not observed."
+            )
+        elif matched_periphs:
+            status = "VERIFIED"
+            proof = {"mcu_profile": mmio["mcu_profile"], "peripheral": matched_periphs[0]}
+            reason = f"Verified MMIO reference to {want_periph} ({matched_periphs[0]['base_address']}) under {mmio['mcu_profile']}."
+        else:
+            status = "REFUTED"
+            proof = {
+                "mcu_profile": mmio["mcu_profile"],
+                "touched_peripherals": [per["name"] for per in mmio.get("peripherals", [])[:20]],
+            }
+            reason = f"Peripheral {want_periph!r} not observed under profile {mmio['mcu_profile']}."
+
+    elif ct == "has_obfuscated_string":
+        from agent_re_flow.deobfuscate import deobfuscate_artifact
+
+        deob = deobfuscate_artifact(p, cribs=[exp] if len(exp) >= 4 else None)
+        matches: list[dict[str, Any]] = []
+        exp_lo = exp.lower()
+        for item in deob["xor_single_byte"] + deob["xor_rolling"]:
+            if exp_lo in str(item["decoded"]).lower():
+                matches.append(item)
+        for item in deob["stack_strings"]:
+            if exp_lo in str(item["value"]).lower():
+                matches.append(item)
+        for item in deob["encoded_payloads"]:
+            if exp_lo in str(item["preview"]).lower():
+                matches.append(item)
+        status = "VERIFIED" if matches else "REFUTED"
+        proof = matches[:8]
+        reason = (
+            f"Unmasked {len(matches)} obfuscated match(es) for {exp!r}."
+            if matches
+            else f"No XOR, stack-string, Base64, Hex, or compressed payload unmasked to {exp!r}."
+        )
 
     else:
         status = "UNVERIFIED"

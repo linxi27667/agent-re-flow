@@ -16,11 +16,13 @@ from agent_re_flow.decompiler_bridge import (
     generate_hook_template,
     query_decompiler,
 )
+from agent_re_flow.deobfuscate import deobfuscate_artifact
 from agent_re_flow.diff_engine import diff_artifacts
 from agent_re_flow.disasm_bridge import disassemble_binary, list_native_symbols
 from agent_re_flow.doctor import run_doctor
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
+from agent_re_flow.firmware_mmio import SUPPORTED_MCU_PROFILES, analyze_firmware_mmio
 from agent_re_flow.ledger import (
     SUPPORTED_CLAIM_TYPES,
     EvidenceLedger,
@@ -75,8 +77,34 @@ def build_parser() -> argparse.ArgumentParser:
     fw = sub.add_parser("firmware", help="MCU/IoT firmware analysis (Cortex-M, ESP-IDF, HEX/SREC/UF2, RTOS, carving).")
     fw.add_argument("target")
     fw.add_argument("--base", help="Override flash base address (e.g. 0x08000000)")
+    fw.add_argument("--mcu", default="auto", choices=list(SUPPORTED_MCU_PROFILES), help="MCU profile for MMIO cross-ref")
+    fw.add_argument("--svd", dest="svd_path", help="Optional CMSIS-SVD XML file for exact peripheral/register resolution")
     fw.add_argument("--export-mcu-hints", help="Write re_hardware_hints.json for agent-mcu-flow")
     fw.add_argument("--carve-dir", help="Safely carve supported compressed/PEM payloads into directory")
+
+    # firmware-mmio
+    fm = sub.add_parser(
+        "firmware-mmio",
+        help="Cross-reference stripped ARM Cortex-M / ESP32 MMIO peripherals & registers (built-in maps + CMSIS-SVD).",
+    )
+    fm.add_argument("target")
+    fm.add_argument("--mcu", default="auto", choices=list(SUPPORTED_MCU_PROFILES))
+    fm.add_argument("--svd", dest="svd_path", help="Optional CMSIS-SVD XML file (zero-dep ElementTree parser)")
+    fm.add_argument("--base", help="Override flash base address (e.g. 0x08000000)")
+    fm.add_argument("--export-mcu-hints", help="Write enriched re_hardware_hints.json for agent-mcu-flow")
+    fm.add_argument("--workspace", help="Record MMIO cross-reference evidence in <workspace>/.agent-re/")
+
+    # deobfuscate
+    db = sub.add_parser(
+        "deobfuscate",
+        help="Zero-dep XOR (single/rolling), stack-string, Base64/Hex/Zlib/Gzip & crypto-artifact scanner.",
+    )
+    db.add_argument("target")
+    db.add_argument("--crib", action="append", dest="cribs", help="Custom known-plaintext XOR crib (repeatable)")
+    db.add_argument("--xor-key", dest="xor_key_hex", help="Optional explicit hex XOR key for direct sweep")
+    db.add_argument("--max-hits", type=int, default=60)
+    db.add_argument("--extract-dir", help="Optional output dir for unmasked Base64/Hex/Zlib/Gzip payloads")
+    db.add_argument("--workspace", help="Record deobfuscation evidence in <workspace>/.agent-re/")
 
     # symbols
     sym = sub.add_parser("symbols", help="List native symbols via local nm/objdump.")
@@ -271,8 +299,49 @@ def main(argv: list[str] | None = None) -> int:
                 base_address=base_int,
                 export_mcu_hints_path=ns.export_mcu_hints,
                 carve_dir=ns.carve_dir,
+                mcu=ns.mcu,
+                svd_path=ns.svd_path,
             )
         )
+        return 0
+
+    if ns.cmd == "firmware-mmio":
+        base_int = int(ns.base, 0) if ns.base else None
+        res = analyze_firmware_mmio(
+            ns.target,
+            mcu=ns.mcu,
+            svd_path=ns.svd_path,
+            base_address=base_int,
+            export_mcu_hints_path=ns.export_mcu_hints,
+        )
+        if ns.workspace:
+            ev = EvidenceLedger(ns.workspace).record(
+                tool="firmware-mmio",
+                target=res["target"],
+                backend=f"builtin_mmio({res['mcu_profile']})",
+                data=res,
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        _emit(res)
+        return 0
+
+    if ns.cmd == "deobfuscate":
+        res = deobfuscate_artifact(
+            ns.target,
+            cribs=ns.cribs,
+            xor_key_hex=ns.xor_key_hex,
+            max_hits=ns.max_hits,
+            extract_dir=ns.extract_dir,
+        )
+        if ns.workspace:
+            ev = EvidenceLedger(ns.workspace).record(
+                tool="deobfuscate",
+                target=res["target"],
+                backend="builtin_deobfuscate",
+                data=res,
+            )
+            res["evidence_id"] = ev["evidence_id"]
+        _emit(res)
         return 0
 
     if ns.cmd == "symbols":

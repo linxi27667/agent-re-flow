@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>agent-re-flow v0.3.0 — AI-Native Reverse Engineering CLI &amp; Low-Token MCP Platform</title>
+<title>agent-re-flow v0.4.0 — AI-Native Reverse Engineering CLI &amp; Low-Token MCP Platform</title>
 <style>
   :root {
     --bg: #0b1120;
@@ -47,7 +47,7 @@
     margin-bottom: 12px;
   }
   h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 38px); letter-spacing: -0.02em; color: #f8fafc; }
-  .lead { margin: 0 0 20px; font-size: 15.5px; color: #cbd5e1; max-width: 820px; }
+  .lead { margin: 0 0 20px; font-size: 15.5px; color: #cbd5e1; max-width: 840px; }
   .cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
   .btn {
     display: inline-block;
@@ -104,23 +104,24 @@
 <body>
 <div class="wrap">
   <header class="hero">
-    <span class="eyebrow">v0.3.0 · ZERO RUNTIME DEPS · PYTHON 3.11+ STDLIB</span>
+    <span class="eyebrow">v0.4.0 · ZERO RUNTIME DEPS · PYTHON 3.11+ STDLIB</span>
     <h1>agent-re-flow</h1>
     <p class="lead">
       AI-Native Reverse Engineering CLI &amp; Low-Token MCP Platform built on <strong>morluto/rea</strong>.
-      Deterministic offline parsers for PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/HEX/SREC/UF2, unified read-only
-      Ghidra/Rizin/objdump/Frida bridge, blue-team SARIF 2.1.0 auditing, and zero-CDN interactive HTML+SVG dossiers.
+      Deterministic offline parsers for PE/ELF/Mach-O/WASM/APK/ASAR/PCAPNG/HEX/SREC/UF2, stripped MCU
+      <strong>MMIO peripheral &amp; CMSIS-SVD cross-referencing</strong>, <strong>XOR / stack-string / crypto-artifact deobfuscation</strong>,
+      unified Ghidra/Rizin/objdump/Frida bridge, SARIF 2.1.0 auditing, and zero-CDN interactive HTML+SVG dossiers.
     </p>
     <div class="cta-row">
       <a class="btn primary" href="https://github.com/linxi27667/agent-re-flow">View on GitHub</a>
-      <a class="btn" href="https://github.com/linxi27667/agent-re-flow/releases/tag/v0.3.0">Release v0.3.0</a>
+      <a class="btn" href="https://github.com/linxi27667/agent-re-flow/releases/tag/v0.4.0">Release v0.4.0</a>
       <a class="btn" href="https://github.com/linxi27667/agent-re-flow/blob/main/docs/DESKTOP_AND_CONTAINER_RE_PLAYBOOK.md">Desktop &amp; Container Playbook</a>
     </div>
     <div class="kpi-grid">
-      <div class="kpi"><div class="lbl">MCP Tool Surface</div><div class="val">25 Tools</div><div class="sub">9,715 B (9.49 KB) schema</div></div>
-      <div class="kpi"><div class="lbl">Schema Reduction</div><div class="val">~197&times;</div><div class="sub">vs raw REA 1.83 MB schema</div></div>
+      <div class="kpi"><div class="lbl">MCP Tool Surface</div><div class="val">27 Tools</div><div class="sub">10,780 B (10.53 KB) schema</div></div>
+      <div class="kpi"><div class="lbl">Schema Reduction</div><div class="val">~178&times;</div><div class="sub">vs raw REA 1.83 MB schema</div></div>
       <div class="kpi"><div class="lbl">Runtime Dependencies</div><div class="val">0</div><div class="sub">100% Python 3.11+ stdlib</div></div>
-      <div class="kpi"><div class="lbl">Verification Engine</div><div class="val">11 Claims</div><div class="sub">+ round-trip / oracle parity</div></div>
+      <div class="kpi"><div class="lbl">Verification Engine</div><div class="val">13 Claims</div><div class="sub">+ round-trip / oracle parity</div></div>
     </div>
   </header>
 
@@ -129,60 +130,60 @@
     <svg viewBox="0 0 980 185" width="100%" height="185" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="agent-re-flow Architecture">
       <rect width="980" height="185" rx="10" fill="#060b16" stroke="#263449"/>
       <g font-family="ui-monospace,monospace" font-size="11.5">
-        <rect x="20" y="34" width="170" height="112" rx="8" fill="#172554" stroke="#3b82f6"/>
-        <text x="105" y="60" text-anchor="middle" fill="#93c5fd" font-weight="700">1. Static Core</text>
-        <text x="105" y="82" text-anchor="middle" fill="#e2e8f0">PE / ELF / WASM</text>
-        <text x="105" y="100" text-anchor="middle" fill="#e2e8f0">HEX / SREC / UF2</text>
-        <text x="105" y="118" text-anchor="middle" fill="#e2e8f0">ASAR / PCAPNG</text>
-        <text x="105" y="136" text-anchor="middle" fill="#94a3b8">capa + DIE + diff</text>
+        <rect x="20" y="34" width="175" height="112" rx="8" fill="#172554" stroke="#3b82f6"/>
+        <text x="107" y="60" text-anchor="middle" fill="#93c5fd" font-weight="700">1. Static &amp; MMIO</text>
+        <text x="107" y="82" text-anchor="middle" fill="#e2e8f0">PE/ELF/WASM/ASAR</text>
+        <text x="107" y="100" text-anchor="middle" fill="#e2e8f0">HEX/SREC/UF2/PCAPNG</text>
+        <text x="107" y="118" text-anchor="middle" fill="#e2e8f0">MMIO + CMSIS-SVD</text>
+        <text x="107" y="136" text-anchor="middle" fill="#94a3b8">capa + DIE + diff</text>
 
-        <line x1="190" y1="90" x2="222" y2="90" stroke="#38bdf8" stroke-width="2"/>
-        <polygon points="222,85 232,90 222,95" fill="#38bdf8"/>
+        <line x1="195" y1="90" x2="224" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="224,85 234,90 224,95" fill="#38bdf8"/>
 
-        <rect x="234" y="34" width="190" height="112" rx="8" fill="#1e1b4b" stroke="#818cf8"/>
-        <text x="329" y="60" text-anchor="middle" fill="#c7d2fe" font-weight="700">2. Decompiler Bridge</text>
-        <text x="329" y="82" text-anchor="middle" fill="#e2e8f0">Ghidra / Rizin / objdump</text>
-        <text x="329" y="100" text-anchor="middle" fill="#e2e8f0">Offline JSON/ASM Parsers</text>
-        <text x="329" y="118" text-anchor="middle" fill="#e2e8f0">Read-Only Frida Templates</text>
-        <text x="329" y="136" text-anchor="middle" fill="#94a3b8">morluto/rea on demand</text>
+        <rect x="236" y="34" width="194" height="112" rx="8" fill="#1e1b4b" stroke="#818cf8"/>
+        <text x="333" y="60" text-anchor="middle" fill="#c7d2fe" font-weight="700">2. Unmask &amp; Bridge</text>
+        <text x="333" y="82" text-anchor="middle" fill="#e2e8f0">XOR / Stack / 39 Crypto</text>
+        <text x="333" y="100" text-anchor="middle" fill="#e2e8f0">Ghidra / Rizin / objdump</text>
+        <text x="333" y="118" text-anchor="middle" fill="#e2e8f0">Read-Only Frida Templates</text>
+        <text x="333" y="136" text-anchor="middle" fill="#94a3b8">morluto/rea on demand</text>
 
-        <line x1="424" y1="90" x2="456" y2="90" stroke="#38bdf8" stroke-width="2"/>
-        <polygon points="456,85 466,90 456,95" fill="#38bdf8"/>
+        <line x1="430" y1="90" x2="459" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="459,85 469,90 459,95" fill="#38bdf8"/>
 
-        <rect x="468" y="34" width="210" height="112" rx="8" fill="#064e3b" stroke="#34d399"/>
-        <text x="573" y="60" text-anchor="middle" fill="#a7f3d0" font-weight="700">3. Evidence &amp; Verify</text>
-        <text x="573" y="82" text-anchor="middle" fill="#e2e8f0">.agent-re/ Knowledge Graph</text>
-        <text x="573" y="100" text-anchor="middle" fill="#e2e8f0">11 Mechanical Claim Checks</text>
-        <text x="573" y="118" text-anchor="middle" fill="#e2e8f0">Rebuild + Round-Trip Oracle</text>
-        <text x="573" y="136" text-anchor="middle" fill="#94a3b8">Compaction-Safe Handoff</text>
+        <rect x="471" y="34" width="208" height="112" rx="8" fill="#064e3b" stroke="#34d399"/>
+        <text x="575" y="60" text-anchor="middle" fill="#a7f3d0" font-weight="700">3. Evidence &amp; Verify</text>
+        <text x="575" y="82" text-anchor="middle" fill="#e2e8f0">.agent-re/ Knowledge Graph</text>
+        <text x="575" y="100" text-anchor="middle" fill="#e2e8f0">13 Mechanical Claim Checks</text>
+        <text x="575" y="118" text-anchor="middle" fill="#e2e8f0">Rebuild + Round-Trip Oracle</text>
+        <text x="575" y="136" text-anchor="middle" fill="#94a3b8">Compaction-Safe Handoff</text>
 
-        <line x1="678" y1="90" x2="710" y2="90" stroke="#38bdf8" stroke-width="2"/>
-        <polygon points="710,85 720,90 710,95" fill="#38bdf8"/>
+        <line x1="679" y1="90" x2="708" y2="90" stroke="#38bdf8" stroke-width="2"/>
+        <polygon points="708,85 718,90 708,95" fill="#38bdf8"/>
 
-        <rect x="722" y="34" width="238" height="112" rx="8" fill="#451a03" stroke="#f59e0b"/>
-        <text x="841" y="60" text-anchor="middle" fill="#fde68a" font-weight="700">4. Defense &amp; Deliverables</text>
-        <text x="841" y="82" text-anchor="middle" fill="#e2e8f0">Zero-CDN HTML+SVG Dossier</text>
-        <text x="841" y="100" text-anchor="middle" fill="#e2e8f0">SARIF 2.1.0 &amp; CI Exposure Gate</text>
-        <text x="841" y="118" text-anchor="middle" fill="#e2e8f0">IDA-NO-MCP --ai-pack</text>
-        <text x="841" y="136" text-anchor="middle" fill="#94a3b8">Kaitai .ksy &amp; MCU Hints JSON</text>
+        <rect x="720" y="34" width="240" height="112" rx="8" fill="#451a03" stroke="#f59e0b"/>
+        <text x="840" y="60" text-anchor="middle" fill="#fde68a" font-weight="700">4. Defense &amp; Deliverables</text>
+        <text x="840" y="82" text-anchor="middle" fill="#e2e8f0">Zero-CDN HTML+SVG Dossier</text>
+        <text x="840" y="100" text-anchor="middle" fill="#e2e8f0">SARIF 2.1.0 &amp; CI Exposure Gate</text>
+        <text x="840" y="118" text-anchor="middle" fill="#e2e8f0">IDA-NO-MCP --ai-pack</text>
+        <text x="840" y="136" text-anchor="middle" fill="#94a3b8">Kaitai .ksy &amp; MCU Hints JSON</text>
       </g>
     </svg>
   </section>
 
   <section class="section">
-    <h2>Core Capabilities in v0.3.0</h2>
+    <h2>Core Capabilities in v0.4.0</h2>
     <div class="grid-3">
       <div class="card">
-        <h3>Unified Decompiler &amp; Frida Bridge</h3>
-        <p>Honest probing across Ghidra, Rizin/r2, objdump/llvm-objdump &amp; Frida; token-budgeted read-only queries, deterministic offline JSON/text parsers, and passive diagnostic hook templates.</p>
+        <h3>Firmware MMIO &amp; CMSIS-SVD Cross-Ref</h3>
+        <p>Resolves exact STM32F1/F4/G4/H7, MSPM0 &amp; ESP32/S3 peripherals, registers &amp; bitfields from literal pools, Thumb-2 <code>MOVW</code>/<code>MOVT</code> pairs, and user-supplied CMSIS-SVD XML; exports <code>re_hardware_hints.json</code>.</p>
       </div>
       <div class="card">
-        <h3>Zero-CDN Interactive HTML+SVG Dossier</h3>
-        <p>Self-contained single-file dossier with SVG memory maps, Shannon entropy sparklines, toolchain pills, capa capability matrix, protocol CRC diagrams, exposure arc gauge &amp; filterable knowledge graph.</p>
+        <h3>Zero-Dep Deobfuscator &amp; Crypto Scanner</h3>
+        <p>Recovers single-byte &amp; rolling multi-byte XOR strings, x86/Thumb stack strings, Base64/Hex/Zlib/Gzip payloads, and 39 crypto/CRC signatures (AES, SM4, ChaCha20, SHA-256, TEA, CRC16 MODBUS/CCITT).</p>
       </div>
       <div class="card">
-        <h3>MCU Firmware &amp; Wire Protocol Inference</h3>
-        <p>Intel HEX, S-Record &amp; UF2 decoding, Cortex-M vectors, ESP-IDF partitions, RTOS hints, bomb-protected carving, PCAPNG/USBPcap parsing, 20 CRCs, LOO labeled fits &amp; Kaitai <code>.ksy</code> export.</p>
+        <h3>Unified Bridge &amp; Interactive HTML+SVG Dossier</h3>
+        <p>Ghidra/Rizin/objdump/Frida read-only bridge + self-contained single-file dossier with SVG memory, entropy, MMIO &amp; CRC diagrams, exposure gauge, SARIF 2.1.0 table &amp; filterable knowledge graph.</p>
       </div>
     </div>
   </section>
@@ -191,20 +192,21 @@
     <h2>Quick Start</h2>
     <pre>uv sync --extra dev
 uv run agent-re doctor
-uv run agent-re decompile --action status
-uv run agent-re triage target.exe --workspace ./case01
-uv run agent-re hook-template buffer_logger --module kernel32.dll --symbol WriteFile --out trace.js
+uv run agent-re firmware-mmio fw.bin --mcu auto --export-mcu-hints re_hardware_hints.json --workspace ./case01
+uv run agent-re deobfuscate fw.bin --crib "MOTOR_CFG" --extract-dir ./unmasked --workspace ./case01
+uv run agent-re verify fw.bin touches_peripheral USART1:CR1 --workspace ./case01
 uv run agent-re exposure ./release_dir --sarif-out exposure.sarif --max-exposure 40
-uv run agent-re report target.exe --out-dir ./re_report --workspace ./case01 --ai-pack
-uv run agent-re mcp --schema-stats   # 25 tools · 9,715 bytes (9.49 KB)</pre>
+uv run agent-re report fw.bin --out-dir ./re_report --workspace ./case01 --ai-pack
+uv run agent-re mcp --schema-stats   # 27 tools · 10,780 bytes (10.53 KB)</pre>
   </section>
 
   <section class="section">
-    <h2>Curated 25-Tool MCP Surface</h2>
+    <h2>Curated 27-Tool MCP Surface</h2>
     <table>
       <thead><tr><th>Domain</th><th>Tools</th></tr></thead>
       <tbody>
         <tr><td>Readiness &amp; Static Triage</td><td><code>doctor</code>, <code>triage_artifact</code>, <code>inspect_container</code>, <code>extract_strings</code>, <code>list_symbols</code>, <code>disassemble_binary</code></td></tr>
+        <tr><td>Firmware MMIO &amp; Deobfuscation</td><td><code>firmware_mmio</code>, <code>deobfuscate_artifact</code></td></tr>
         <tr><td>Decompiler &amp; Read-Only Dynamic</td><td><code>decompile_query</code>, <code>generate_hook_template</code></td></tr>
         <tr><td>Desktop PE &amp; Diffing</td><td><code>pe_string_xrefs</code>, <code>extract_pe_resources</code>, <code>diff_artifacts</code></td></tr>
         <tr><td>Firmware, Protocol &amp; Web</td><td><code>analyze_firmware</code>, <code>infer_protocol</code>, <code>analyze_web_electron</code>, <code>extract_asar</code></td></tr>

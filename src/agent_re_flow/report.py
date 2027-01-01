@@ -11,9 +11,11 @@ from typing import Any
 
 from agent_re_flow import __version__
 from agent_re_flow.binary_parser import triage_artifact
+from agent_re_flow.deobfuscate import deobfuscate_artifact
 from agent_re_flow.disasm_bridge import disassemble_binary
 from agent_re_flow.exposure_audit import audit_exposure
 from agent_re_flow.firmware import analyze_firmware
+from agent_re_flow.firmware_mmio import analyze_firmware_mmio
 from agent_re_flow.ledger import EvidenceLedger
 from agent_re_flow.protocol import infer_protocol
 from agent_re_flow.strings_crypto import extract_strings_and_iocs
@@ -421,6 +423,89 @@ def _find_protocol_evidence(
     return None
 
 
+def _find_ledger_tool_data(
+    workspace: str | Path | None,
+    tool_names: tuple[str, ...],
+    required_key: str,
+) -> dict[str, Any] | None:
+    if workspace is None:
+        return None
+    events_p = EvidenceLedger(workspace).events_path
+    if not events_p.is_file():
+        return None
+    try:
+        lines = events_p.read_text(encoding="utf-8", errors="replace").splitlines()
+        for raw in reversed(lines[-80:]):
+            ev = json.loads(raw)
+            if ev.get("tool") in tool_names and isinstance(ev.get("data"), dict):
+                if required_key in ev["data"]:
+                    return ev["data"]
+    except Exception:
+        return None
+    return None
+
+
+def _render_mmio_map_svg(mmio: dict[str, Any]) -> str:
+    """Render an inline zero-CDN SVG MCU peripheral MMIO cross-reference bar chart."""
+    periphs = mmio.get("peripherals") or []
+    if not periphs:
+        return ""
+    shown = periphs[:14]
+    cat_colors = {
+        "uart": "#2563eb",
+        "spi": "#7c3aed",
+        "i2c": "#0891b2",
+        "can": "#dc2626",
+        "ethernet": "#db2777",
+        "usb": "#4f46e5",
+        "gpio": "#16a34a",
+        "dma": "#d97706",
+        "timer": "#0d9488",
+        "watchdog": "#b91c1c",
+        "flash": "#ea580c",
+        "clock": "#334155",
+        "crypto": "#9333ea",
+        "core": "#475569",
+    }
+    row_h = 24
+    pad_l, pad_r, pad_t, pad_b = 112, 160, 32, 16
+    w = 760
+    h = pad_t + len(shown) * row_h + pad_b
+    bar_max_w = w - pad_l - pad_r
+    max_refs = max(int(p.get("reference_count", 1)) for p in shown) or 1
+
+    rows: list[str] = []
+    for idx, per in enumerate(shown):
+        y = pad_t + idx * row_h
+        refs = int(per.get("reference_count", 1))
+        bw = max(14.0, (refs / max_refs) * bar_max_w)
+        cat = str(per.get("category", "peripheral"))
+        col = cat_colors.get(cat, "#64748b")
+        regs = [r["name"] for r in (per.get("registers") or [])[:4]]
+        reg_lbl = ", ".join(regs) if regs else str(per.get("base_address", ""))
+        rows.append(
+            f'<g>'
+            f'<text x="{pad_l - 8}" y="{y + 15}" text-anchor="end" fill="#0f172a" font-size="11" font-weight="700" font-family="ui-monospace,monospace">{_defang_html(per["name"])}</text>'
+            f'<rect x="{pad_l}" y="{y + 4}" width="{bw:.1f}" height="15" rx="3" fill="{col}" opacity="0.9">'
+            f'<title>{_defang_html(per["name"])} @ {_defang_html(per["base_address"])} ({_defang_html(cat)}/{_defang_html(per["bus"])}) — {refs} ref(s)</title></rect>'
+            f'<text x="{pad_l + bw + 7:.1f}" y="{y + 15}" fill="#334155" font-size="10" font-family="ui-monospace,monospace">{refs}x · {_defang_html(reg_lbl[:24])}</text>'
+            f'</g>'
+        )
+
+    title = (
+        f"MCU MMIO PERIPHERAL MAP ({mmio.get('mcu_profile', 'auto')} · "
+        f"{len(periphs)} peripheral(s) · {int(mmio.get('scan_stats', {}).get('registers_resolved', 0))} reg(s))"
+    )
+    return (
+        f'<svg viewBox="0 0 {w} {h}" width="100%" height="{h}" xmlns="http://www.w3.org/2000/svg" '
+        'role="img" aria-label="MCU Peripheral MMIO Cross-Reference Map">'
+        f'<rect width="{w}" height="{h}" fill="#f8fafc" rx="8" stroke="#e2e8f0"/>'
+        f'<text x="16" y="20" fill="#334155" font-size="11" font-weight="600" font-family="ui-monospace,monospace">{_defang_html(title)}</text>'
+        + "".join(rows)
+        + "</svg>"
+    )
+
+
 def _write_ai_workspace_pack(
     pack_dir: Path,
     target_path: str | Path,
@@ -430,6 +515,8 @@ def _write_ai_workspace_pack(
     fw: dict[str, Any],
     verified_facts: list[dict[str, Any]],
     open_unknowns: list[dict[str, Any]],
+    mmio: dict[str, Any] | None = None,
+    deob: dict[str, Any] | None = None,
 ) -> str:
     """Create a grep-friendly IDA-NO-MCP-style text/JSON workspace for fast AI IDE exploration."""
     pack_dir.mkdir(parents=True, exist_ok=True)
@@ -462,6 +549,14 @@ def _write_ai_workspace_pack(
     }
     (pack_dir / "capabilities.json").write_text(json.dumps(cap_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    has_mmio = bool(mmio and mmio.get("peripherals"))
+    if has_mmio:
+        (pack_dir / "mmio_peripherals.json").write_text(json.dumps(mmio, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    has_deob = bool(deob and int(deob.get("summary", {}).get("total_unmasked_findings", 0)) > 0)
+    if has_deob:
+        (pack_dir / "deobfuscation.json").write_text(json.dumps(deob, indent=2, ensure_ascii=False), encoding="utf-8")
+
     # disasm_summary.asm (only if native PE/ELF and local objdump works)
     has_disasm = False
     if triage["kind"] in ("pe", "elf"):
@@ -486,6 +581,8 @@ def _write_ai_workspace_pack(
         f"- **Exports**: `{triage['details'].get('export_count', len(triage['details'].get('exports', [])))}`",
         f"- **Crypto Hits**: `{len(strings_full.get('crypto_constants', []))}`",
         f"- **Strings Dumped**: `{len(s_lines)}` (`strings.txt`)",
+        f"- **MCU MMIO Peripherals**: `{len(mmio['peripherals']) if has_mmio and mmio else 0}` (`{'mmio_peripherals.json' if has_mmio else 'none'}`)",
+        f"- **Deobfuscation / Crypto Hits**: `{deob['summary']['total_unmasked_findings'] if has_deob and deob else 0}` (`{'deobfuscation.json' if has_deob else 'none'}`)",
         f"- **Disassembly Summary**: `{'disasm_summary.asm' if has_disasm else 'unavailable'}`",
     ]
     (pack_dir / "INDEX.md").write_text("\n".join(idx_lines) + "\n", encoding="utf-8")
@@ -506,6 +603,10 @@ def _write_ai_workspace_pack(
         "- Inspect imports/exports: read `imports_exports.json`",
         "- Review capabilities/crypto: read `capabilities.json`",
     ]
+    if has_mmio:
+        agents_lines.append("- Review MCU MMIO peripherals & registers: read `mmio_peripherals.json`")
+    if has_deob:
+        agents_lines.append("- Review XOR/stack-strings/encoded payloads & crypto tables: read `deobfuscation.json`")
     if has_disasm:
         agents_lines.append("- Scan entry disassembly: read `disasm_summary.asm`")
     if verified_facts:
@@ -542,6 +643,29 @@ def generate_investigation_report(
     exposure = audit_exposure(target)
     fw = analyze_firmware(target)
     proto = _find_protocol_evidence(target, triage, workspace, protocol_evidence)
+
+    mmio = _find_ledger_tool_data(workspace, ("firmware-mmio", "firmware_mmio"), "peripherals")
+    if mmio is None and triage.get("kind") in (
+        "firmware_bin",
+        "firmware_hex",
+        "firmware_srec",
+        "firmware_uf2",
+        "elf",
+        "raw_binary",
+    ):
+        try:
+            cand_mmio = analyze_firmware_mmio(target)
+            if cand_mmio.get("peripherals"):
+                mmio = cand_mmio
+        except Exception:
+            mmio = None
+
+    deob = _find_ledger_tool_data(workspace, ("deobfuscate", "deobfuscate_artifact"), "crypto_artifacts")
+    if deob is None:
+        try:
+            deob = deobfuscate_artifact(target, max_hits=30)
+        except Exception:
+            deob = None
 
     verified_facts: list[dict[str, Any]] = []
     hypotheses: list[dict[str, Any]] = []
@@ -590,7 +714,9 @@ def generate_investigation_report(
             "rtos_middleware": fw.get("rtos_middleware", []),
             "embedded_signatures": fw["embedded_signatures"][:30],
             "mmio_peripheral_hints": fw["mmio_peripheral_hints"],
+            "mmio_cross_reference": mmio,
         },
+        "deobfuscation": deob,
         "protocol": proto,
         "exposure": exposure,
         "knowledge_graph": {
@@ -642,6 +768,32 @@ def generate_investigation_report(
             f"(`{float(best.get('match_rate', 0)) * 100:.1f}%`, `{best.get('placement', 'n/a')}`)\n"
         )
 
+    mmio_md = ""
+    if mmio and mmio.get("peripherals"):
+        mmio_rows_md = "\n".join(
+            f"- **`{p['name']}`** (`{p['base_address']}`, `{p['bus']}/{p['category']}`, {p['reference_count']} refs)"
+            + (
+                f" — regs: `{', '.join(r['name'] for r in p.get('registers', [])[:6])}`"
+                if p.get("registers")
+                else ""
+            )
+            for p in mmio["peripherals"][:16]
+        )
+        mmio_md = (
+            f"\n### MCU Peripheral MMIO Cross-References (`{mmio.get('mcu_profile')}`)\n"
+            f"{mmio_rows_md}\n"
+        )
+
+    deob_md = ""
+    if deob and int(deob.get("summary", {}).get("total_unmasked_findings", 0)) > 0:
+        ds = deob["summary"]
+        deob_md = (
+            "\n### Automated Deobfuscation & Crypto Artifacts\n"
+            f"- **Single-Byte XOR**: `{ds.get('single_byte_xor_hits', 0)}` · **Rolling XOR**: `{ds.get('rolling_xor_hits', 0)}` "
+            f"· **Stack Strings**: `{ds.get('stack_string_hits', 0)}` · **Encoded/Compressed**: `{ds.get('encoded_payload_hits', 0)}` "
+            f"· **Extended Crypto/CRC**: `{ds.get('crypto_artifact_hits', 0)}`\n"
+        )
+
     facts_md = ""
     if verified_facts:
         facts_md = "\n## 4. Verified Claims (from Workspace Ledger)\n\n" + "\n".join(
@@ -678,7 +830,7 @@ def generate_investigation_report(
 
 ### Crypto Constants
 {crypto_md}
-{proto_md}
+{mmio_md}{deob_md}{proto_md}
 ## 3. Blue-Team Anti-RE Exposure Findings
 
 {findings_md}
@@ -768,6 +920,104 @@ def generate_investigation_report(
             "</div>"
             "<table style='margin-top:12px;'><thead><tr><th>Algorithm</th><th>Placement</th><th>Coverage Start</th><th>Match Rate</th></tr></thead>"
             f"<tbody>{cand_rows}</tbody></table>"
+            "</div>"
+        )
+
+    # MCU MMIO Peripheral Cross-Reference section
+    mmio_section_html = ""
+    if mmio and mmio.get("peripherals"):
+        mmio_svg = _render_mmio_map_svg(mmio)
+        periph_row_parts: list[str] = []
+        for per in mmio["peripherals"][:20]:
+            reg_chips = ", ".join(
+                f"<code>{_defang_html(r['name'])}</code>" for r in (per.get("registers") or [])[:6]
+            )
+            reg_html = reg_chips or "<span class='muted'>base ref</span>"
+            xref_src = per.get("code_xrefs") or per.get("literal_addresses") or []
+            xref_html = ", ".join(f"<code>{_defang_html(x)}</code>" for x in xref_src[:3])
+            periph_row_parts.append(
+                "<tr class='searchable-item' data-group='mmio'>"
+                f"<td><strong><code>{_defang_html(per['name'])}</code></strong></td>"
+                f"<td><code>{_defang_html(per['base_address'])}</code></td>"
+                f"<td>{_defang_html(per['bus'])} / {_defang_html(per['category'])}</td>"
+                f"<td>{int(per['reference_count'])}</td>"
+                f"<td>{reg_html}</td>"
+                f"<td>{xref_html}</td>"
+                "</tr>"
+            )
+        periph_rows = "".join(periph_row_parts)
+        cluster_pills = "".join(
+            f"<span class='pill cat-mcu_sdk'><strong>{_defang_html(cl['inferred_role'])}</strong>"
+            f"<span class='pill-sub'>{_defang_html(cl['region_start'])} · {_defang_html(', '.join(cl['peripherals'][:4]))}</span></span>"
+            for cl in (mmio.get("driver_clusters") or [])[:8]
+        )
+        mmio_section_html = (
+            "<div class='card' id='mmio-panel'>"
+            "<h2>Firmware MMIO Peripheral Cross-Reference</h2>"
+            f"{mmio_svg}"
+            + (f"<div class='pill-bar' style='margin-top:12px;'>{cluster_pills}</div>" if cluster_pills else "")
+            + "<table style='margin-top:10px;'><thead><tr><th>Peripheral</th><th>Base</th><th>Bus / Cat</th><th>Refs</th><th>Registers</th><th>Xrefs / Literals</th></tr></thead>"
+            f"<tbody>{periph_rows}</tbody></table>"
+            "</div>"
+        )
+
+    # Deobfuscation & Extended Crypto-Artifact section
+    deob_section_html = ""
+    if deob and int(deob.get("summary", {}).get("total_unmasked_findings", 0)) > 0:
+        ds = deob["summary"]
+        deob_rows_list: list[str] = []
+        for item in (deob.get("xor_single_byte") or [])[:12]:
+            deob_rows_list.append(
+                f"<tr class='searchable-item' data-group='deobfuscate'>"
+                f"<td><span class='badge sev-medium'>XOR-1B</span></td>"
+                f"<td><code>{_defang_html(item['offset'])}</code></td>"
+                f"<td>key=<code>{_defang_html(item['key_hex'])}</code> (crib <code>{_defang_html(item['crib'])}</code>)</td>"
+                f"<td><code>{_defang_html(item['decoded'][:120])}</code></td></tr>"
+            )
+        for item in (deob.get("xor_rolling") or [])[:10]:
+            kdisp = item.get("key_ascii") or item.get("key_hex", "")
+            deob_rows_list.append(
+                f"<tr class='searchable-item' data-group='deobfuscate'>"
+                f"<td><span class='badge sev-high'>XOR-ROLL</span></td>"
+                f"<td><code>{_defang_html(item['offset'])}</code></td>"
+                f"<td>len={int(item['key_length'])} key=<code>{_defang_html(kdisp)}</code></td>"
+                f"<td><code>{_defang_html(item['decoded'][:120])}</code></td></tr>"
+            )
+        for item in (deob.get("stack_strings") or [])[:12]:
+            deob_rows_list.append(
+                f"<tr class='searchable-item' data-group='deobfuscate'>"
+                f"<td><span class='badge kg-note'>STACK</span></td>"
+                f"<td><code>{_defang_html(item['offset'])}</code></td>"
+                f"<td>{_defang_html(item['arch'])} ({_defang_html(item['method'])})</td>"
+                f"<td><code>{_defang_html(item['value'][:120])}</code></td></tr>"
+            )
+        for item in (deob.get("encoded_payloads") or [])[:12]:
+            deob_rows_list.append(
+                f"<tr class='searchable-item' data-group='deobfuscate'>"
+                f"<td><span class='badge sev-low'>{_defang_html(str(item['encoding']).upper())}</span></td>"
+                f"<td><code>{_defang_html(item['offset'])}</code></td>"
+                f"<td>{int(item['decoded_length'])} B decoded</td>"
+                f"<td><code>{_defang_html(str(item['preview'])[:120])}</code></td></tr>"
+            )
+        for item in (deob.get("crypto_artifacts") or [])[:16]:
+            deob_rows_list.append(
+                f"<tr class='searchable-item' data-group='deobfuscate'>"
+                f"<td><span class='badge kg-verified'>CRYPTO</span></td>"
+                f"<td><code>{_defang_html(', '.join(item['offsets'][:3]))}</code></td>"
+                f"<td><code>{_defang_html(item['algorithm'])}</code> ({_defang_html(item['category'])})</td>"
+                f"<td>{_defang_html(item['description'])}</td></tr>"
+            )
+        deob_section_html = (
+            "<div class='card' id='deobfuscation-panel'>"
+            "<h2>Deobfuscation &amp; Crypto-Artifact Unmasker</h2>"
+            "<div class='meta' style='margin-bottom:12px;'>"
+            f"<div class='kpi'><div class='lbl'>Single/Rolling XOR</div><div class='val'>{int(ds['single_byte_xor_hits']) + int(ds['rolling_xor_hits'])}</div></div>"
+            f"<div class='kpi'><div class='lbl'>Stack Strings</div><div class='val'>{int(ds['stack_string_hits'])}</div></div>"
+            f"<div class='kpi'><div class='lbl'>Encoded / Zlib / Gzip</div><div class='val'>{int(ds['encoded_payload_hits'])}</div></div>"
+            f"<div class='kpi'><div class='lbl'>Crypto / CRC Tables</div><div class='val'>{int(ds['crypto_artifact_hits'])}</div></div>"
+            "</div>"
+            "<table><thead><tr><th>Kind</th><th>Offset</th><th>Detail / Key</th><th>Unmasked Preview / Description</th></tr></thead>"
+            f"<tbody>{''.join(deob_rows_list)}</tbody></table>"
             "</div>"
         )
 
@@ -957,6 +1207,10 @@ def generate_investigation_report(
     {cap_matrix_html}
   </div>
 
+  {mmio_section_html}
+
+  {deob_section_html}
+
   {proto_section_html}
 
   <div class="card">
@@ -983,6 +1237,8 @@ def generate_investigation_report(
       <button type="button" class="filter-btn" data-filter-btn="hypotheses">Hypotheses ({len(hypotheses)})</button>
       <button type="button" class="filter-btn" data-filter-btn="annotations">Annotations ({len(annotations)})</button>
       <button type="button" class="filter-btn" data-filter-btn="unknowns">Unknowns ({len(all_unknowns)})</button>
+      <button type="button" class="filter-btn" data-filter-btn="mmio">MMIO ({len(mmio['peripherals']) if mmio and mmio.get('peripherals') else 0})</button>
+      <button type="button" class="filter-btn" data-filter-btn="deobfuscate">Deobfuscate ({int(deob['summary']['total_unmasked_findings']) if deob and deob.get('summary') else 0})</button>
       <span id="search-status" class="sub"></span>
     </div>
     <details class="kg-box" open>
@@ -1022,6 +1278,8 @@ def generate_investigation_report(
         "exposure_grade": exposure["hardening_grade"],
         "exposure_score": exposure["exposure_score"],
         "has_protocol_visualization": proto is not None,
+        "has_mmio_visualization": bool(mmio and mmio.get("peripherals")),
+        "has_deobfuscation_findings": bool(deob and int(deob.get("summary", {}).get("total_unmasked_findings", 0)) > 0),
     }
 
     if ai_pack:
@@ -1035,6 +1293,8 @@ def generate_investigation_report(
             fw,
             verified_facts,
             open_unknowns,
+            mmio=mmio,
+            deob=deob,
         )
 
     return result

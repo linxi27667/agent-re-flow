@@ -37,11 +37,13 @@ jobs:
       - name: Run pytest suite
         run: uv run pytest -v
 
-      - name: CLI, decompiler bridge & MCP schema smoke check (v0.3.0)
+      - name: CLI, MMIO, deobfuscation, decompiler bridge & MCP schema smoke check (v0.4.0)
         run: |
           uv run agent-re --version
           uv run agent-re doctor
           uv run agent-re decompile --action status
           uv run agent-re hook-template native_trace --symbol demo_fn
+          uv run agent-re firmware-mmio --help
+          uv run agent-re deobfuscate --help
           uv run agent-re rea status
           uv run agent-re mcp --schema-stats

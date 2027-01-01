@@ -586,6 +586,8 @@ def analyze_firmware(
     base_address: int | None = None,
     export_mcu_hints_path: str | Path | None = None,
     carve_dir: str | Path | None = None,
+    mcu: str = "auto",
+    svd_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run full embedded MCU / IoT firmware static analysis."""
     p = Path(path).resolve()
@@ -660,11 +662,31 @@ def analyze_firmware(
     if carve_dir is not None:
         report["carving"] = carve_embedded_payloads(image, signatures, carve_dir)
 
+    if export_mcu_hints_path is not None or svd_path is not None:
+        from agent_re_flow.firmware_mmio import analyze_firmware_mmio
+
+        mmio_xref = analyze_firmware_mmio(
+            p,
+            mcu=mcu,
+            svd_path=svd_path,
+            base_address=load_base,
+        )
+        report["mmio_cross_reference"] = {
+            "mcu_profile": mmio_xref["mcu_profile"],
+            "profile_device": mmio_xref["profile_device"],
+            "svd": mmio_xref["svd"],
+            "scan_stats": mmio_xref["scan_stats"],
+            "peripherals_by_category": mmio_xref["peripherals_by_category"],
+            "peripherals": mmio_xref["peripherals"],
+            "driver_clusters": mmio_xref["driver_clusters"],
+        }
+
     if export_mcu_hints_path is not None:
         out_p = Path(export_mcu_hints_path).resolve()
         out_p.parent.mkdir(parents=True, exist_ok=True)
         mcu_hints_payload = {
             "schema": "agent-re-flow/mcu-hints/v1",
+            "schema_revision": "1.1",
             "compatible_with": ["agent-mcu-flow", "agent-eda-flow"],
             "source_firmware": p.name,
             "sha256": report["hashes"]["sha256"],
@@ -674,6 +696,7 @@ def analyze_firmware(
             "esp_idf": esp_idf,
             "rtos_middleware": rtos_mw,
             "mmio_peripheral_hints": mmio_hints,
+            "mmio_cross_reference": report.get("mmio_cross_reference"),
         }
         out_p.write_text(json.dumps(mcu_hints_payload, indent=2, ensure_ascii=False), encoding="utf-8")
         report["exported_mcu_hints"] = str(out_p)

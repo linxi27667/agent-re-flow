@@ -451,8 +451,8 @@ def test_frida_hook_templates_cli_and_mcp_v030(multi_format_suite: dict[str, Pat
     assert hk_out["template_kind"] == "buffer_logger"
     assert "WriteFile" in hk_out["script"]
 
-    # MCP server schema ceiling (< 12 KB) & new v0.3.0 tools dispatch
-    assert len(TOOLS) == 25
+    # MCP server schema ceiling (< 12 KB) & new v0.3.0+ tools dispatch
+    assert len(TOOLS) == 27
     assert schema_size_bytes() < 12_288
 
     def _call_mcp(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
